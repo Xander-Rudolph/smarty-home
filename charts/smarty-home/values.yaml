@@ -20,3 +20,13 @@ global:
 ##################
 enableTraefikRoutes: true
 enablek8sDashboard: true
+
+#######################################
+# Service config - NFS optional mount #
+#######################################
+homeassist:
+  # Use configPath for NFS... permission issues with nfs creation though
+  # configPath: postgres
+  # Use hostPath for local storage
+  hostPath: homeassist
+  fullnameOverride: homeassist
