@@ -1,4 +1,4 @@
-{{- if eq .Values.enableTraefikRoutes true }}
+{{- if eq .Values.global.enableTraefikRoutes true }}
 apiVersion: traefik.containo.us/v1alpha1
 kind: IngressRoute
 metadata:

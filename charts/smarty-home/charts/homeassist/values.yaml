@@ -2,7 +2,7 @@ image:
   repository: ghcr.io/home-assistant/home-assistant
   tag: "stable"
   pullPolicy: Always
-  containerPort: 7878
+  containerPort: 8123
   hostname: homeassist
   # env:
   #   - name: TZ
