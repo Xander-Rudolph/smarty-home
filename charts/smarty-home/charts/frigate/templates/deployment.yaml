@@ -26,14 +26,14 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       # initContainers:
-      # - name: set-config-xml
+      # - name: set-conf-yml
       #   image: busybox:latest
       #   volumeMounts:
       #     - name: config-vol
       #       mountPath: /config
       #     - name: file-config
       #       mountPath: /preload        
-      #   command: ['sh', '-c', "cat /preload/config.xml > /config/config.xml"]
+      #   command: ['sh', '-c', "cat /preload/config.yml > /config/config.yml"]
       containers:
         - name: {{ include ".helm.fullname" . }}
           securityContext:
@@ -54,19 +54,18 @@ spec:
               protocol: TCP
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          volumeMounts:
-            - name: config-vol
-              mountPath: /config
+          # volumeMounts:
+          #   - name: config-vol
+          #     mountPath: /config
+          #   - name: media-vol
+          #     mountPath: /media/frigate
       volumes:
         - name: config-vol
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-{{ include ".helm.fullname" . }}-pvc
-        - name: file-config
-          configMap:
-            name: "{{ include ".helm.fullname" . }}-startup"
-            items:
-            - key: config.xml
-              path: config.xml
+        - name: media-vol
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-media-pvc            
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
