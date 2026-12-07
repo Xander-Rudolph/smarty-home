@@ -23,9 +23,15 @@ data:
     # Sunrise/sunset for the home location (also part of default_config).
     sun:
 
-    # Reverse proxy (Traefik): since HA 2026.8 these settings are made in the UI,
-    # Settings > System > Network > HTTP server: turn on "Trust X-Forwarded-For"
-    # and add the k3s pod network ({{ .Values.global.podCIDR }}) to "Trusted proxies".
+    # Reverse proxy (Traefik): since HA 2026.8 the http: settings live in
+    # Settings > System > Network > HTTP server, not here.
+    {{- if include "homeassist.trustProxy" . }}
+    # The chart (trustProxy) turns on "Trust X-Forwarded-For" there for the pod
+    # network ({{ .Values.global.podCIDR }}) unless it was set in the UI.
+    {{- else }}
+    # Turn on "Trust X-Forwarded-For" there and add the pod network
+    # ({{ .Values.global.podCIDR }}) to "Trusted proxies".
+    {{- end }}
 
     # Load frontend themes from the themes folder
     frontend:
@@ -38,6 +44,11 @@ data:
     automation: !include automations.yaml
     script: !include scripts.yaml
     scene: !include scenes.yaml
+  {{- if include "homeassist.trustProxy" . }}
+  # Run by the init container whenever the pod starts (trustProxy).
+  trust-proxy.py: |
+    {{- .Files.Get "files/trust-proxy.py" | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap

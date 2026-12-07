@@ -1,4 +1,6 @@
 {{- $op := .Values.oauth2proxy -}}
+{{- /* Validates session.*; the values are used as written. */ -}}
+{{- $_ := include "sso.session" . -}}
 {{- $issuer := printf "%s/realms/%s" (include "sso.url" .) .Values.global.sso.realm -}}
 {{- $internal := printf "http://keycloak:8080/realms/%s/protocol/openid-connect" .Values.global.sso.realm -}}
 apiVersion: apps/v1
@@ -57,13 +59,37 @@ spec:
               value: S256
             # One login for every <app>.<domain>.
             - name: OAUTH2_PROXY_COOKIE_NAME
-              value: _smarty_sso
+              value: {{ include "sso.cookieName" . }}
             - name: OAUTH2_PROXY_COOKIE_DOMAINS
               value: {{ printf ".%s" .Values.global.domain | quote }}
+            # With route.ssoLogin the SSO cookie alone carries admin rights in
+            # AdGuard and NetAlertX (Traefik adds their login), so browsers
+            # must not send it with POSTs or embedded requests that other
+            # sites start. Lax still sends it within <domain> (every app and
+            # auth.<domain> are one site) and on top-level GET links, which
+            # covers Keycloak's redirect to /oauth2/callback. The CSRF cookie
+            # of the login takes the same setting.
+            - name: OAUTH2_PROXY_COOKIE_SAMESITE
+              value: lax
             - name: OAUTH2_PROXY_WHITELIST_DOMAINS
               value: {{ printf ".%s" .Values.global.domain | quote }}
             - name: OAUTH2_PROXY_EMAIL_DOMAINS
               value: "*"
+            # At the first request after refreshInterval the session's refresh
+            # token is redeemed at Keycloak. If Keycloak refuses it (user
+            # disabled, session ended or expired) the cookie is cleared and
+            # the user has to log in again; groups are re-read from the new
+            # token. A refresh also renews the cookie, so the hard limit is
+            # Keycloak's maxLifespan.
+            - name: OAUTH2_PROXY_COOKIE_REFRESH
+              value: {{ .Values.session.refreshInterval | quote }}
+            - name: OAUTH2_PROXY_COOKIE_EXPIRE
+              value: {{ .Values.session.maxLifespan | quote }}
+            # With allowed groups oauth2-proxy would also ask for a "groups"
+            # scope, which the realm doesn't have (Keycloak then refuses the
+            # login); the client's groups mapper adds the claim anyway.
+            - name: OAUTH2_PROXY_SCOPE
+              value: openid email profile
             {{- with $op.allowedGroups }}
             - name: OAUTH2_PROXY_ALLOWED_GROUPS
               value: {{ join "," . | quote }}

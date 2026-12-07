@@ -41,6 +41,25 @@ oauth2proxy:
   # Restrict to Keycloak groups, e.g. ["/household"]. Empty: any realm user.
   allowedGroups: []
 
+# How long a login lasts. Keycloak ends a session after idleTimeout without
+# use, or maxLifespan after the login; maxLifespan is also oauth2-proxy's
+# cookie lifetime. oauth2-proxy re-checks the session with Keycloak at the
+# first request after refreshInterval, so a disabled user, a signed-out
+# session or a removed group loses access to new requests within about that
+# time. Connections already open (websockets) are not re-checked. Durations
+# in h, m and s (168h, 30m, 1h30m). The sso-sync-sessions Job applies the
+# Keycloak side to the existing realm after every upgrade, replacing changes
+# made in the admin console.
+session:
+  idleTimeout: 168h
+  maxLifespan: 168h
+  # At most half of idleTimeout. Keep it below the realm's access token
+  # lifespan (5 minutes, Keycloak's default): if a check fails because
+  # Keycloak can't be reached, the session lasts until that token expires
+  # and the next request tries again. At 5m or more the token has already
+  # expired when the check falls due, so any failed check signs the user out.
+  refreshInterval: 4m
+
 # Created in the realm on first start. The generated password (Secret
 # sso-credentials, key initial-user-password) must be changed at first login.
 initialUser:

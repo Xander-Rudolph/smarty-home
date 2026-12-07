@@ -12,6 +12,14 @@ service:
 # (key = username). Home Assistant's MQTT integration is set up in its UI with
 # the "homeassistant" user; Frigate and NetAlertX read theirs from the Secret.
 # "ratgdo" is for the garage-door board if it runs the MQTT firmware.
+#
+# To add a device: add its user (ASCII letters, digits, "-" and "_") to
+# auth.users (repeat the users below: a list in your values replaces this
+# one) and its rules to auth.acl, run helm upgrade (the broker restarts),
+# then enter the user and its password in the device:
+#   kubectl -n smarty-home get secret mqtt-credentials -o jsonpath='{.data.<user>}' | base64 -d
+# To remove a default user (e.g. ratgdo, if no board runs the MQTT firmware),
+# leave it out of auth.users and drop its rules with auth.acl.ratgdo: null.
 auth:
   secretName: mqtt-credentials
   users:
@@ -19,6 +27,49 @@ auth:
     - frigate
     - netalertx
     - ratgdo
+  # Topics each user may use, one "<access> <topic filter>" rule per item.
+  # access: read (receive), write (publish), readwrite, or deny (wins over
+  # the others). In a filter + matches one whole level and # all remaining
+  # levels; neither can match part of a level. Quote every rule: YAML drops
+  # an unquoted " #" as a comment. A user without rules here can log in but
+  # can't publish or receive anything. Your values replace a user's list as a
+  # whole. The broker drops a denied publish without logging it (only
+  # log_type debug shows it), so a device that connects but whose entities
+  # don't appear, or stay unknown or unavailable, in Home Assistant is likely
+  # missing a rule.
+  acl:
+    # The controller: reads every device and sends their commands (e.g.
+    # frigate/<camera>/detect/set).
+    homeassistant:
+      - "readwrite #"
+    # Frigate publishes, and subscribes to its commands, only under its
+    # topic_prefix (default "frigate"; the chart doesn't change it).
+    frigate:
+      - "readwrite frigate/#"
+    # NetAlertX only publishes, and subscribes to nothing: Home Assistant
+    # discovery for its sensor, binary_sensor and device_tracker entities, and
+    # their states under its MQTT_topic_root (default "system-sensors"). It
+    # sends a discovery config only when the device is new or changes, and
+    # doesn't notice a denied one: after adding a missing rule, use
+    # NetAlertX's Integrations > Plugins > MQTT > Objects > Delete all so it
+    # sends them again.
+    netalertx:
+      - "write homeassistant/sensor/#"
+      - "write homeassistant/binary_sensor/#"
+      - "write homeassistant/device_tracker/#"
+      - "write system-sensors/#"
+    # ratgdo MQTT firmware, with "MQTT Topic Prefix" set to "ratgdo/" (with
+    # the trailing slash) on the board's setup page; change the rules for
+    # another prefix. It publishes <prefix><device name>/status/... and
+    # discovery for a cover, light, lock and binary_sensor (discovery prefix
+    # "homeassistant"), and subscribes to <prefix><device name>/command/#.
+    ratgdo:
+      - "write ratgdo/+/status/#"
+      - "read ratgdo/+/command/#"
+      - "write homeassistant/cover/#"
+      - "write homeassistant/light/#"
+      - "write homeassistant/lock/#"
+      - "write homeassistant/binary_sensor/#"
 
 # Expose MQTT on the node's LAN IP (hostPort), for devices outside the cluster
 # such as a ratgdo running MQTT firmware. With the ESPHome firmware Home

@@ -14,6 +14,31 @@ route:
   enabled: true
   subdomain: netalertx
   sso: true
+  # With sso, sign the SSO user in to NetAlertX instead of showing its
+  # password page. NetAlertX has no user-header login, but it accepts its API
+  # token as one: after the SSO check, Traefik adds "Authorization: Bearer
+  # <api-token>" to the request (Middleware <fullname>-sso-login). Applies
+  # only with route.enabled, sso, global.sso.enabled and
+  # global.enableTraefikRoutes. Set it to false to get the password page back
+  # on the route (after NetAlertX's Log out, a browser restart or a NetAlertX
+  # restart: a NetAlertX session already signed in stays signed in).
+  # - Through Traefik: the SSO login is the only one, so every SSO user (see
+  #   sso.oauth2proxy.allowedGroups) is a NetAlertX admin: it sees the API
+  #   token, MQTT password and ntfy token, and can change the plugin commands
+  #   NetAlertX runs in its host-network container. Set allowedGroups if the
+  #   realm has other users. NetAlertX's Log out signs you straight back in;
+  #   sign out of the SSO instead.
+  # - Direct and in-cluster: unchanged. http://<node-ip>:20211 still asks for
+  #   the UI password and the API/GraphQL port still needs the token.
+  # - The token is in plain text in that Middleware: whoever can read
+  #   Middlewares in the namespace (or Traefik's debug log) can use it.
+  # - API_TOKEN is set from the Secret at every start, so don't change it in
+  #   NetAlertX's Settings: the route would keep sending the Secret's token,
+  #   which breaks the UI there even after a password login. To rotate it,
+  #   delete the Secret's api-token key and run helm upgrade (NetAlertX
+  #   restarts with the new one), then restart Homepage, which reads the
+  #   token at start.
+  ssoLogin: true
 
 # Required: replace the placeholder with the LAN and the node's network
 # interface, e.g. "192.168.1.0/24 --interface=enp3s0" (one entry per LAN).
@@ -40,7 +65,8 @@ loadedPlugins: [NMAPDEV, IPNEIGH, AVAHISCAN, CSVBCKP, DBCLNP, DIGSCAN, INTRNT, M
 # How often the device scanners run (cron).
 scanSchedule: "*/5 * * * *"
 
-# The UI asks for this generated password (Secret key ui-password).
+# The UI asks for this generated password (Secret key ui-password) on the
+# node's port, and on the route unless route.ssoLogin signs SSO users in.
 ui:
   secretName: netalertx-credentials
 

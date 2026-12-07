@@ -12,10 +12,36 @@ spec:
     trustForwardHeader: true
     # oauth2-proxy's auth responses are a few KB; bounds what Traefik buffers.
     maxResponseBodySize: 1048576
+    # Traefik removes each listed header from the client's request before
+    # copying oauth2-proxy's, so a client can't set them; an app that trusts
+    # one must have it listed here. Frigate's proxy auth (route.ssoLogin)
+    # takes the user from X-Auth-Request-Preferred-Username by default.
+    # Aliases such as X_Auth_Request_User still pass unless the entry point
+    # sets aliasHeadersStrategy; nginx-fronted apps like Frigate drop them.
     authResponseHeaders:
       - X-Auth-Request-User
       - X-Auth-Request-Email
+      - X-Auth-Request-Preferred-Username
       - X-Auth-Request-Groups
+    # oauth2-proxy renews the session cookie when it re-checks a session
+    # (session.refreshInterval). Traefik drops cookies from a successful auth
+    # response unless listed here (Traefik 3+), and without the renewed
+    # cookie every later request would re-check with Keycloak again.
+    # On a response that carries a renewed cookie, Traefik also re-encodes
+    # the app's own Set-Cookie headers (Go's cookie rules), so an app that
+    # sets unusual cookies could lose one there.
+    # oauth2-proxy splits a session over 4000 bytes into <name>_0, _1, ...
+    # and never clears the unsplit cookie. If a session grows past that at a
+    # refresh, the browser keeps sending the old cookie, which is read first,
+    # and every request re-checks with Keycloak until the user signs out or
+    # the login ends. Watch oauth2-proxy's log for "Multiple cookies are
+    # required" and for repeated "Refreshing session" lines for one user.
+    addAuthCookiesToResponse:
+      {{- $cookie := include "sso.cookieName" . }}
+      - {{ $cookie }}
+      {{- range until 4 }}
+      - {{ $cookie }}_{{ . }}
+      {{- end }}
 ---
 apiVersion: {{ .Values.global.traefik.apiVersion }}
 kind: IngressRoute

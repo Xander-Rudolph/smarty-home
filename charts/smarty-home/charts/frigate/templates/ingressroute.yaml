@@ -1,2 +1,3 @@
-{{- /* Only the authenticated port is routed; 5000 stays cluster-internal. */ -}}
+{{- /* Only port 8971 (Frigate's login, or the SSO user with route.ssoLogin)
+       is routed; 5000 stays cluster-internal. */ -}}
 {{ include "smarty.route" (dict "ctx" . "port" .Values.image.authPort) }}

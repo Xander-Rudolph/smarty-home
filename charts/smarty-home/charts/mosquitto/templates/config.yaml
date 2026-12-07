@@ -15,3 +15,8 @@ data:
     listener 1883
     allow_anonymous false
     password_file /mosquitto/auth/passwd
+    acl_file /mosquitto/auth/acl
+  # Copied next to the password file by the init container (the deployment's
+  # checksum/config annotation restarts the broker when it changes).
+  acl: |
+    {{- include "mosquitto.acl" . | nindent 4 }}

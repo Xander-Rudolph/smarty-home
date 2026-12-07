@@ -1,0 +1,144 @@
+{{- $kc := .Values.keycloak -}}
+{{- $sess := include "sso.session" . | fromJson -}}
+# Sets the realm's SSO session timeouts (session.idleTimeout, maxLifespan)
+# after every upgrade. Keycloak imports realm.yaml only when the realm does
+# not exist yet, so this is how changes reach an existing realm. Uses the
+# Admin CLI as the bootstrap admin (sso.keycloak.adminUser) and changes
+# nothing else in the realm. Not run on install: the import gives a new
+# realm the values, and on a first install the Job could wait for image
+# pulls past Helm's hook timeout and fail the install. After a reinstall
+# over existing Keycloak data, one helm upgrade applies them.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "smarty.fullname" . }}-sync-sessions
+  labels:
+    {{- include "sso.labels" (dict "ctx" . "component" "sync-sessions") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    # The finished Job stays until the next upgrade replaces it, so its log
+    # can still be read.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  # Helm waits up to 5 minutes (--timeout) for the Job; the script stops
+  # waiting for Keycloak after 2 and ends within about 3.5. Both clocks also
+  # count time the pod waits for its image, so an upgrade that pulls a new
+  # Keycloak image behind other large ones can be reported as failed though
+  # everything else was applied: run it again (the images are then there).
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      # Talks only to Keycloak; no Kubernetes API access.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sync
+          # Keycloak's own image has the Admin CLI (kcadm.sh) and bash.
+          image: "{{ $kc.image.repository }}:{{ $kc.image.tag }}"
+          imagePullPolicy: {{ $kc.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          env:
+            - name: SERVER
+              value: http://keycloak:8080
+            - name: REALM
+              value: {{ .Values.global.sso.realm | quote }}
+            - name: ADMIN_USER
+              value: {{ $kc.adminUser | quote }}
+            # kcadm.sh reads the password from here (not the command line).
+            - name: KC_CLI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.secretName }}
+                  key: keycloak-admin-password
+            - name: IDLE
+              value: {{ int $sess.idle | quote }}
+            - name: MAX
+              value: {{ int $sess.max | quote }}
+          # Exits 0 on every problem the script sees (logged), so only a
+          # timeout (see activeDeadlineSeconds) fails the release. Read it
+          # with kubectl logs job/{{ include "smarty.fullname" . }}-sync-sessions.
+          command:
+            - bash
+            - -c
+            - |
+              set -u
+              # Tokens go to the in-memory /tmp only. -k: SIGKILL a JVM that
+              # ignores the SIGTERM. timeout exits 124 (TERM) or 137 (KILL),
+              # and kcadm.sh prints nothing then.
+              kc() {
+                timeout -k 5 20 /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config
+                local rc=$?
+                case $rc in 124) echo "kcadm.sh timed out after 20 s" >&2 ;; 137) echo "kcadm.sh was killed (timed out after 25 s, or out of memory)" >&2 ;; esac
+                return $rc
+              }
+              skip() {
+                echo "WARNING: $*"
+                echo "WARNING: session timeouts not applied to realm $REALM; set them in the admin console (Realm settings > Sessions: SSO Session Idle ${IDLE}s, SSO Session Max ${MAX}s)"
+                exit 0
+              }
+              login() { kc config credentials --server "$SERVER" --realm master --user "$ADMIN_USER" 2>&1; }
+              # A refused login is not retried.
+              refused() {
+                case "$1" in
+                  *invalid_grant*|*invalid_client*|*unauthorized_client*)
+                    skip "Keycloak refused the login of $ADMIN_USER: $1. The bootstrap admin may have been deleted or replaced, or its password changed; point sso.keycloak.adminUser and the keycloak-admin-password key of Secret {{ .Values.credentials.secretName }} at a master realm admin" ;;
+                esac
+              }
+              end=$((SECONDS + 120))
+              # 1. Log in, waiting for Keycloak (the Service only routes to a
+              #    ready pod).
+              until out=$(login); do
+                refused "$out"
+                [ "$SECONDS" -lt "$end" ] || skip "Keycloak did not answer at $SERVER: $out"
+                sleep 5
+              done
+              # 2. Read the current values (Keycloak may still be starting).
+              #    403 (no admin rights) is not retried. 401 means Keycloak
+              #    rejected the token (its session was ended, or the user changed, after the login):
+              #    log in again and retry.
+              until cur=$(kc get "realms/$REALM" --fields ssoSessionIdleTimeout,ssoSessionMaxLifespan 2>&1); do
+                case "$cur" in
+                  *"HTTP 403"*)
+                    skip "$ADMIN_USER may not view realm $REALM: $cur. Point sso.keycloak.adminUser and the keycloak-admin-password key of Secret {{ .Values.credentials.secretName }} at a master realm admin" ;;
+                  *"HTTP 401"*)
+                    out=$(login) || refused "$out" ;;
+                esac
+                [ "$SECONDS" -lt "$end" ] || skip "could not read realm $REALM: $cur"
+                sleep 5
+              done
+              cur=$(printf '%s' "$cur" | tr -d ' \n')
+              idle=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionIdleTimeout":\([0-9]*\).*/\1/p')
+              max=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionMaxLifespan":\([0-9]*\).*/\1/p')
+              if [ "$idle" = "$IDLE" ] && [ "$max" = "$MAX" ]; then
+                echo "unchanged: realm $REALM SSO session idle ${IDLE}s, max ${MAX}s"
+                exit 0
+              fi
+              # 3. Set only these two; the CLI merges them into the realm.
+              if out=$(kc update "realms/$REALM" -s "ssoSessionIdleTimeout=$IDLE" -s "ssoSessionMaxLifespan=$MAX" 2>&1); then
+                echo "updated: realm $REALM SSO session idle ${idle:-?}s -> ${IDLE}s, max ${max:-?}s -> ${MAX}s"
+              else
+                skip "could not update realm $REALM: $out"
+              fi
+              exit 0
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

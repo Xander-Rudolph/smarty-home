@@ -5,3 +5,6 @@
 **/*.ps1
 # per-house values and notes (network names, addresses)
 **/*.local.*
+# Python bytecode from running the chart's scripts (files/*.py) locally
+__pycache__/
+*.pyc

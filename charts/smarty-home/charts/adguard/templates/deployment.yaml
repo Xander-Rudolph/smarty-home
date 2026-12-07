@@ -101,4 +101,9 @@ spec:
 ---
 {{ include "smarty.storage" . }}
 ---
-{{ include "smarty.route" (dict "ctx" . "port" 3000) }}
+{{- /* route.ssoLogin: the login Middleware (secret.yaml) runs after SSO. */}}
+{{- $route := dict "ctx" . "port" 3000 }}
+{{- with include "adguard.ssoLoginMiddleware" . }}
+{{- $_ := set $route "ssoMiddlewares" (list .) }}
+{{- end }}
+{{ include "smarty.route" $route }}

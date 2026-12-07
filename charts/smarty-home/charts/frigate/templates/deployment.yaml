@@ -15,6 +15,7 @@ spec:
   template:
     metadata:
       annotations:
+        # Includes route.ssoLogin's auth/proxy settings, applied at start.
         checksum/startup-config: {{ include (print $.Template.BasePath "/startup-config.yaml") . | sha256sum }}
         # Camera logins reach Frigate as env vars, read only at start.
         checksum/camera-accounts: {{ .Values.cameraAccounts | toJson | sha256sum }}
@@ -49,6 +50,19 @@ spec:
         # Seed config.yml on first start only; afterwards Frigate's UI owns it.
         command: ['sh', '-c', "if [ ! -f /config/config.yml ]; then cat /preload/config.yml > /config/config.yml; fi"]
         {{- end }}
+      # route.ssoLogin, at every start: sets auth.enabled and the chart's
+      # proxy keys in the live config.yml and leaves the rest of the file's
+      # values alone. Copies: config.yml.pre-sso-login.bak before its first
+      # change, config.yml.sso-login.bak before each change.
+      - name: sso-login
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ['python3', '-I', '/preload/sso-login.py', '/preload/sso-login.json', '/config/config.yml']
+        volumeMounts:
+          - name: config-vol
+            mountPath: /config
+          - name: file-config
+            mountPath: /preload
       containers:
         - name: {{ include ".helm.fullname" . }}
           securityContext:
@@ -137,6 +151,10 @@ spec:
             items:
             - key: config.yml
               path: config.yml
+            - key: sso-login.json
+              path: sso-login.json
+            - key: sso-login.py
+              path: sso-login.py
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

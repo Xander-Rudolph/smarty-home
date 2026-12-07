@@ -2,3 +2,6 @@
 # holds this house's domain, addresses and cameras. *.tgz stays in: CrowdSec
 # loads from charts/crowdsec-*.tgz.
 *.local.*
+# Python bytecode from running the scripts in files/ locally
+__pycache__/
+*.pyc

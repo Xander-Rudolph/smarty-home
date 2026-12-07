@@ -7,7 +7,8 @@ image:
   # 5000: unauthenticated internal UI/API (admin for anyone who reaches it).
   # Cluster-internal only, for integrations such as the HA Frigate add-on.
   containerPort: 5000
-  # 8971: authenticated UI/API; the only port Traefik routes to.
+  # 8971: the UI/API behind Frigate's login (or, with route.ssoLogin, the
+  # SSO user's headers); the only port Traefik routes to.
   authPort: 8971
   hostname: frigate
   # env:
@@ -18,6 +19,55 @@ route:
   enabled: true
   subdomain: nvr
   sso: true
+  # With route.sso, sign the SSO user in to the app instead of showing the
+  # app's own login. Needs route.enabled, route.sso, global.sso.enabled and
+  # global.enableTraefikRoutes; otherwise Frigate keeps its own login.
+  # The chart sets auth.enabled and the proxy keys below in the live
+  # config.yml at every start (edits to them in Frigate's UI last until the
+  # pod restarts):
+  #   - https://nvr.<domain>: after the SSO login, Frigate opens as your
+  #     Keycloak username with proxyAuth's role; no Frigate login page.
+  #     Frigate's logout button signs you out of the SSO.
+  #   - Port 8971 inside the cluster (frigate:8971, the pod IP) asks for no
+  #     login either: any pod, host-network pod or process on the node is
+  #     let in as whatever user and role it claims in these headers
+  #     (proxyAuth.defaultRole if it sends none), as it already gets admin
+  #     on 5000.
+  #   - Port 5000 is unchanged. Frigate's local users (admin) are unused.
+  #   - The chart owns all of proxy.header_map.
+  # false: the next start sets auth.enabled: true, removes the chart's proxy
+  # keys and puts back proxy values of yours it had replaced, so Frigate's
+  # login is back (behind the SSO with route.sso).
+  ssoLogin: true
+
+# How route.ssoLogin signs SSO users in (Frigate's proxy auth). Traefik
+# passes oauth2-proxy's X-Auth-Request-* headers only after the SSO check,
+# and replaces any copy a browser sends of the headers in the sso chart's
+# ForwardAuth authResponseHeaders (X-Auth-Request-User, -Email, -Groups and
+# -Preferred-Username).
+proxyAuth:
+  # Username shown in Frigate, and the user its per-user state (reviewed
+  # items) is kept for: X-Auth-Request-Preferred-Username (Keycloak
+  # username), X-Auth-Request-Email, or X-Auth-Request-User (Keycloak's user
+  # ID, a UUID). Other headers are refused: one missing from
+  # authResponseHeaders could be set by the browser.
+  userHeader: X-Auth-Request-Preferred-Username
+  # Frigate role of every SSO user: admin (every SSO user is a household
+  # member), viewer (live view and recordings, no settings) or a custom role
+  # from Frigate's auth.roles. Lowercase: Frigate matches role names
+  # case-sensitively and falls back to viewer.
+  defaultRole: admin
+  # Roles (lowercase, as above) from Keycloak groups (full paths),
+  # overriding defaultRole for members; admin wins over other matches. A
+  # role Frigate doesn't know is ignored: members of its groups keep
+  # defaultRole (with defaultRole: admin, a typo such as "veiwer" leaves
+  # them admin; the sso-login log warns about it). For example, with
+  # defaultRole: viewer:
+  #   admin: ["/household"]
+  roleMap: {}
+  # Frigate's logout link. Empty: oauth2-proxy's sign-out, then Keycloak's
+  # (ends the SSO session for every app), at auth.<global.domain>.
+  logoutUrl: ""
 
 mqtt:
   host: mosquitto
@@ -28,8 +78,9 @@ mqtt:
 shmSize: 512Mi
 
 # config.yml is copied in on first start only, and Frigate's UI (masks,
-# zones, config editor) owns it afterwards. true = the chart's version
-# replaces it on every start; the previous file is kept as config.yml.bak.
+# zones, config editor) owns it afterwards, apart from auth.enabled and the
+# proxy keys of route.ssoLogin. true = the chart's version replaces it on
+# every start; the previous file is kept as config.yml.bak.
 overwriteConfig: false
 
 # 0 pauses Frigate (for example while a camera login is being fixed, so its

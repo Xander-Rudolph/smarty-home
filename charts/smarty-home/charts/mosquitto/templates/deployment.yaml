@@ -32,7 +32,9 @@ spec:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       initContainers:
         # Hash the generated plain-text passwords into a file owned by the
-        # mosquitto user (uid 1883), as mosquitto 2.1 requires.
+        # mosquitto user (uid 1883), as mosquitto 2.1 requires, and copy the
+        # ACL next to it (mosquitto warns about a world-readable or
+        # root-owned ACL file).
         - name: hash-passwords
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -42,10 +44,14 @@ spec:
             - >-
               install -m 0600 /secret/passwd.plain /mosquitto/auth/passwd &&
               mosquitto_passwd -U /mosquitto/auth/passwd &&
-              chown 1883:1883 /mosquitto/auth/passwd
+              chown 1883:1883 /mosquitto/auth/passwd &&
+              install -m 0600 -o 1883 -g 1883 /config/acl /mosquitto/auth/acl
           volumeMounts:
             - name: auth-secret
               mountPath: /secret
+              readOnly: true
+            - name: config
+              mountPath: /config
               readOnly: true
             - name: auth
               mountPath: /mosquitto/auth

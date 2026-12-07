@@ -1,4 +1,5 @@
 {{- $u := .Values.initialUser -}}
+{{- $sess := include "sso.session" . | fromJson -}}
 {{- $email := $u.email | default (printf "%s@%s" $u.username .Values.global.domain) -}}
 {{- /* Realm import ignores credentials[].temporary, so the user's requiredActions
 ask for a new password (and TOTP) at first login. */ -}}
@@ -8,6 +9,8 @@ ask for a new password (and TOTP) at first login. */ -}}
   "enabled" true
   "loginWithEmailAllowed" true
   "bruteForceProtected" true
+  "ssoSessionIdleTimeout" (int $sess.idle)
+  "ssoSessionMaxLifespan" (int $sess.max)
   "users" (list (dict
     "username" $u.username
     "email" $email
@@ -39,7 +42,8 @@ ask for a new password (and TOTP) at first login. */ -}}
     )
   ))
 -}}
-# Imported by Keycloak on start only if the realm does not exist yet.
+# Imported by Keycloak on start only if the realm does not exist yet (the
+# session timeouts reach an existing realm through session-job.yaml).
 # ${...} values are filled in from the Keycloak container's environment.
 # No top-level "clientScopes": that would stop Keycloak creating the defaults.
 apiVersion: v1

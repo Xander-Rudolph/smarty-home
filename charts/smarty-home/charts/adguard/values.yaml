@@ -7,6 +7,22 @@ route:
   enabled: true
   subdomain: adguard
   sso: true
+  # With sso, sign the SSO user in to AdGuard instead of showing AdGuard's
+  # own login. Traefik adds the admin login (credentials.adminUser and the
+  # Secret's password, as HTTP Basic auth) to requests that passed SSO,
+  # through the Middleware adguard-sso-login, which holds the password in
+  # plain text. Only adguard.<domain> changes: the direct port (webHostPort)
+  # and http://adguard:3000 in the cluster keep AdGuard's login. Every user
+  # who passes SSO is AdGuard's admin, and AdGuard's Logout link only reloads
+  # the page (sign out of SSO instead; the readme has the URL). If AdGuard's
+  # user or password no longer matches the Secret (changed outside this
+  # chart), adguard.<domain> stops working: AdGuard's own login can't work
+  # there while this is on (the Middleware drops its cookie), and AdGuard
+  # blocks Traefik's address after the failed logins. Turn this off, then
+  # wait up to block_auth_min (15 minutes by default) or restart AdGuard.
+  # Needs route.enabled, route.sso, global.sso.enabled and
+  # global.enableTraefikRoutes; false keeps AdGuard's login behind SSO.
+  ssoLogin: true
 
 # DNS is served on the node's LAN IP (hostPort keeps the client's real IP,
 # so the query log shows each device). Point the router's DHCP "DNS server"
@@ -83,9 +99,9 @@ filters:
 # a reinstall still matches the password hash seeded in AdGuardHome.yaml.
 credentials:
   secretName: adguard-credentials
-  # Seeded on first start. The rewrites job logs in with this name, so
-  # changing it later makes it fail with HTTP 401. The Homepage widget uses
-  # homepage.adguard.username: keep the two equal.
+  # Seeded on first start. The rewrites job and route.ssoLogin log in with
+  # this name, so changing it later breaks them (see route.ssoLogin). The
+  # Homepage widget uses homepage.adguard.username: keep the two equal.
   adminUser: admin
 
 resources: {}

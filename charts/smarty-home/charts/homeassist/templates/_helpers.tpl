@@ -60,3 +60,13 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+"true" when the init container should trust the pod network as reverse
+proxy (trustProxy), i.e. when the chart routes Traefik to Home Assistant.
+*/}}
+{{- define "homeassist.trustProxy" -}}
+{{- if and .Values.trustProxy .Values.global.enableTraefikRoutes .Values.route.enabled -}}
+true
+{{- end -}}
+{{- end }}

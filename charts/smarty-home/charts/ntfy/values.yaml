@@ -23,11 +23,17 @@ lan:
 upstreamBaseUrl: ""
 
 # Generated into the "ntfy-credentials" Secret:
-#   admin-password      log in from the phone app / web UI as "admin"
+#   phone-password      phone apps, user "phone": subscribe only
+#   admin-password      web UI and admin tasks, user "admin". Not for phones:
+#                       an admin can also publish (fake alerts) to any topic.
 #   token-<client>      publish-only token for each client below
 credentials:
   secretName: ntfy-credentials
   adminUser: admin
+  # Read-only on phoneTopics (one topic or wildcard pattern).
+  phoneUser: phone
+  phoneTopics: "home-*"
+  # Owns the client tokens: write-only on publishTopics.
   publisherUser: smarty
   publishTopics: "home-*"
   clients:

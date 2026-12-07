@@ -12,6 +12,18 @@
 {{- end -}}
 {{- $_ := set $cams $name $cam -}}
 {{- end -}}
+{{- /* auth/proxy keys the chart owns, nested for the first-start seed. */ -}}
+{{- $authSettings := include "frigate.authSettings" . -}}
+{{- $authSeed := dict -}}
+{{- range fromJsonArray $authSettings -}}
+{{- $path := index . 0 -}}
+{{- $node := $authSeed -}}
+{{- range initial $path -}}
+{{- if not (hasKey $node .) }}{{ $_ := set $node . dict }}{{ end -}}
+{{- $node = index $node . -}}
+{{- end -}}
+{{- $_ := set $node (last $path) (index . 1) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -25,12 +37,16 @@ data:
       user: {{ .Values.mqtt.user }}
       password: "{FRIGATE_MQTT_PASSWORD}"
     # Traefik terminates HTTPS, so port 8971 serves plain HTTP inside the
-    # cluster. Frigate's own login stays on (the first admin password is
-    # printed in the pod log on first start).
+    # cluster.
     tls:
       enabled: false
+    # The chart sets auth.enabled and the proxy keys at every start (frigate
+    # route.ssoLogin): with ssoLogin, SSO users are signed in from Traefik's
+    # headers; without it, Frigate's own login is on. Frigate creates its
+    # admin user, and prints the password in the pod log, on the first start
+    # with its own login on.
     auth:
-      enabled: true
+      {{- toYaml $authSeed.auth | nindent 6 }}
     {{- if not (has .Values.cpuDetector (list "openvino" "cpu")) }}
     {{- fail "frigate.cpuDetector must be openvino or cpu" }}
     {{- end }}
@@ -180,3 +196,16 @@ data:
         {{- end }}
       {{- end }}
     {{- end }}
+    {{- /* Last, under sso-login.py's NOTE (same text), as the script adds
+           it: turning ssoLogin off then removes only these lines. */}}
+    {{- with $authSeed.proxy }}
+    # Set by the chart on every start (frigate route.ssoLogin, proxyAuth).
+    proxy:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  # route.ssoLogin: the auth/proxy keys above, applied to the live
+  # config.yml at every start by the sso-login init container.
+  sso-login.json: |
+    {{- $authSettings | nindent 4 }}
+  sso-login.py: |
+    {{- .Files.Get "files/sso-login.py" | nindent 4 }}

@@ -28,6 +28,38 @@ route:
   subdomain: assistant
   sso: true
 
+# Trust Traefik's X-Forwarded-For headers from the pod network
+# (global.podCIDR). Home Assistant 2026.8+ answers every request through a
+# proxy with HTTP 400 until "Trust X-Forwarded-For" is on and the proxy is
+# listed, and keeps both in Settings > System > Network > HTTP server
+# (.storage/http), not in configuration.yaml. While the route is on
+# (route.enabled and global.enableTraefikRoutes), the init container sets
+# both each time the pod starts (a restart from the UI doesn't count) if
+# neither is set yet: when nobody changed them in the UI, and on a new
+# install only if the image uses the settings format the chart knows (Home
+# Assistant 2026.12's). Otherwise the init container's log says so: restart
+# the pod once after Home Assistant's first start, and if the log then says
+# "unknown format", set them in the UI. A choice saved there, "off"
+# included, is kept. Direct access (http://<node-ip>:8123, the phone app)
+# and in-cluster calls send no X-Forwarded-For and work the same either way.
+# false stops the chart from setting it but doesn't undo it: turn it off in
+# the UI.
+#
+# New install: create the owner (onboarding) at http://<node-ip>:8123 right
+# away. Onboarding needs no login, so until the owner exists anyone who gets
+# through the route can create it: only SSO users with route.sso (the
+# default), but anyone without SSO, the internet too if cloudflared is on.
+#
+# Client IPs: on k3s, Home Assistant sees real client IPs only with
+# k3s.manageTraefik: true. With k3s's stock Traefik (false, the default)
+# every request through Traefik, the tunnel included, arrives from a pod IP
+# and counts as local network: "local network only" users and local_only
+# webhooks then work from the internet, and an IP ban (off by default) hits
+# everyone behind that pod. Either way any pod can pick the client IP Home
+# Assistant sees, so don't add the trusted_networks login (IP-based, no
+# password).
+trustProxy: true
+
 # Optional home location for the Sun integration. Leave empty to set it in
 # onboarding. Setting any key here (the chart then adds time_zone) makes all of
 # Settings > System > General read-only: name, location, time zone, units.

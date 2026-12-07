@@ -1,3 +1,4 @@
+{{- $trustProxy := include "homeassist.trustProxy" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -39,17 +40,29 @@ spec:
       - name: set-configuration-yaml
         image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
+        {{- if $trustProxy }}
+        env:
+          - name: TRUSTED_PROXY
+            value: {{ .Values.global.podCIDR | quote }}
+        {{- end }}
         volumeMounts:
           - name: config-vol
             mountPath: /config
           - name: file-config
             mountPath: /preload
+        {{- if $trustProxy }}
+        # trustProxy: trust the pod network in the HTTP settings (python3 comes
+        # with the Home Assistant image); a failure there never blocks the start.
+        {{- end }}
         # Seed a first configuration only; never overwrite an existing one.
         # The !include targets must exist or Home Assistant refuses the config.
         command:
           - sh
           - -c
           - >-
+            {{- if $trustProxy }}
+            python3 /preload/trust-proxy.py || echo "trust-proxy: failed; HTTP settings left as they were";
+            {{- end }}
             if [ ! -f /config/configuration.yaml ]; then cat /preload/configuration.yaml > /config/configuration.yaml; fi;
             [ -f /config/automations.yaml ] || echo '[]' > /config/automations.yaml;
             touch /config/scripts.yaml /config/scenes.yaml;
@@ -119,6 +132,10 @@ spec:
             items:
             - key: configuration.yaml
               path: configuration.yaml
+            {{- if $trustProxy }}
+            - key: trust-proxy.py
+              path: trust-proxy.py
+            {{- end }}
         - name: packages
           configMap:
             name: "{{ include ".helm.fullname" . }}-packages"

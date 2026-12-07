@@ -109,11 +109,18 @@ hostnames to Traefik, a route without a Host() match would answer for any
 hostname. With route.sso the request must first pass the oauth2-proxy /
 Keycloak ForwardAuth middleware (global.sso.middleware).
 Usage: {{ include "smarty.route" (dict "ctx" . "port" 8080) }}
-Optional keys: "service" (defaults to the fullname).
+Optional keys: "service" (defaults to the fullname); "ssoMiddlewares", names
+of Middlewares in the release namespace that run after the SSO middleware and
+are attached only together with it, e.g. one that signs the SSO user in to
+the app.
 */}}
 {{- define "smarty.route" -}}
 {{- $ctx := .ctx -}}
 {{- $route := $ctx.Values.route | default dict -}}
+{{- $middlewares := list -}}
+{{- if and $route.sso $ctx.Values.global.sso.enabled -}}
+{{- $middlewares = prepend (.ssoMiddlewares | default list) $ctx.Values.global.sso.middleware -}}
+{{- end -}}
 {{- if and $ctx.Values.global.enableTraefikRoutes $route.enabled }}
 apiVersion: {{ $ctx.Values.global.traefik.apiVersion }}
 kind: IngressRoute
@@ -126,9 +133,11 @@ spec:
   routes:
     - match: Host(`{{ include "smarty.host" $ctx }}`)
       kind: Rule
-      {{- if and $route.sso $ctx.Values.global.sso.enabled }}
+      {{- with $middlewares }}
       middlewares:
-        - name: {{ $ctx.Values.global.sso.middleware }}
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
       {{- end }}
       services:
         - name: {{ .service | default (include "smarty.fullname" $ctx) }}

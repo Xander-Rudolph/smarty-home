@@ -1,5 +1,10 @@
 {{- $uiPw := include "smarty.secretValue" (dict "ctx" . "secret" .Values.ui.secretName "key" "ui-password" "length" 24) -}}
 {{- $apiToken := include "smarty.secretValue" (dict "ctx" . "secret" .Values.ui.secretName "key" "api-token" "length" 32) -}}
+{{- /* route.ssoLogin: the route sends the API token, which signs the
+       request in to the UI. The Middleware below must use the same $apiToken
+       as the Secret (secretValue generates a new one per call on a first
+       install), so both stay in this file. */}}
+{{- $ssoLogin := and .Values.global.enableTraefikRoutes .Values.route.enabled .Values.route.sso .Values.global.sso.enabled .Values.route.ssoLogin -}}
 {{- /* GRAPHQL_PORT is set here as well as in the env: the image only turns
        the env var into the backend's setting when APP_CONF_OVERRIDE is empty. */}}
 {{- $override := dict
@@ -41,11 +46,12 @@ metadata:
     helm.sh/resource-policy: keep
 type: Opaque
 stringData:
-  # NetAlertX UI login (also behind SSO on the route; the direct port
-  # http://<node-ip>:20211 has only this).
+  # NetAlertX UI password: the login on the direct port
+  # http://<node-ip>:20211, and on the route without route.ssoLogin.
   ui-password: {{ $uiPw | quote }}
   ui-password-sha256: {{ sha256sum $uiPw | quote }}
-  # API_TOKEN for the API/GraphQL backend (used by the landing page widget).
+  # API_TOKEN for the API/GraphQL backend (used by the landing page widget);
+  # with route.ssoLogin also the route's login header.
   api-token: {{ $apiToken | quote }}
 ---
 # Settings written into app.conf by a startup check that the image's
@@ -83,6 +89,11 @@ spec:
         {{- include "smarty.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/startup: {{ include "netalertx.startupScript" . | sha256sum }}
+        # The startup script copies the password hash and API token into
+        # app.conf at start, so restart when either changes in the Secret
+        # (else app.conf and the ssoLogin Middleware would hold different
+        # tokens).
+        checksum/credentials: {{ print $uiPw $apiToken | sha256sum }}
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
@@ -180,4 +191,23 @@ spec:
 ---
 {{ include "smarty.storage" . }}
 ---
-{{ include "smarty.route" (dict "ctx" . "port" .Values.port) }}
+{{- $route := dict "ctx" . "port" .Values.port }}
+{{- if $ssoLogin }}
+{{- $login := printf "%s-sso-login" (include "smarty.fullname" .) }}
+{{- $_ := set $route "ssoMiddlewares" (list $login) }}
+# The route runs it after the SSO middleware (middlewares run in order), so
+# only requests that passed SSO get the token; replaces any Authorization
+# header the client sent.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: {{ $login }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  headers:
+    customRequestHeaders:
+      Authorization: {{ printf "Bearer %s" $apiToken | quote }}
+---
+{{- end }}
+{{ include "smarty.route" $route }}

@@ -15,7 +15,12 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        checksum/credentials: {{ .Values.credentials | toJson | sha256sum }}
+        # ntfy reads its users, ACL and tokens only at start, so restart it
+        # when they change, e.g. after deleting phone-password to rotate it.
+        # For a missing key (first install, a deleted key) the Secret and this
+        # checksum each generate their own value, so the upgrade after that
+        # restarts ntfy once more.
+        checksum/credentials: {{ pick (include "ntfy.credentials" . | fromJson) "auth-users" "auth-access" "auth-tokens" | toJson | sha256sum }}
       labels:
         {{- include "smarty.selectorLabels" . | nindent 8 }}
     spec:
