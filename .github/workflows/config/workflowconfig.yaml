@@ -1,5 +1,16 @@
-helm-extra-args: --timeout 600s
+# chart-testing (ct) settings for the "Lint and test charts" workflow.
+# Charts changed against main are linted, then installed into a kind
+# cluster with each charts/<chart>/ci/*-values.yaml file.
+target-branch: main
 chart-dirs:
   - charts
-chart-repos: []
-  
+# Repositories of the charts' dependencies (helm dependency build).
+chart-repos:
+  - crowdsec=https://crowdsecurity.github.io/helm-charts
+# Chart.yaml lists no maintainers.
+validate-maintainers: false
+helm-extra-args: --timeout 600s
+# ct lints with the ci/*-values.yaml files only (they leave out the Traefik
+# routes, NFS, NetAlertX and CrowdSec), so also lint the default values.
+additional-commands:
+  - helm lint {{ .Path }}

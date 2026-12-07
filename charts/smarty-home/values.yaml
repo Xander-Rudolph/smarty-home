@@ -45,13 +45,13 @@ global:
   # nfs config path
   configPath: YOUR_CONFIG_PATH
   # local storage path such as /srv/k8s-data
-  hostPath: "YOUR_LOCAL_STORAGE" # use this path localized storage
+  hostPath: "YOUR_LOCAL_STORAGE"  # use this path localized storage
   # Size of each app's config volume (every app gets this much; NFS and
   # hostPath volumes don't enforce it).
   configCapacity: 10Gi
   # media NFS path
   mediaPath: YOUR_MEDIA_PATH
-  mediaCapacity: 15Ti # total capacity of your NFS media share (unless you want a buffer)
+  mediaCapacity: 15Ti  # total capacity of your NFS media share (unless you want a buffer)
   # Time zone for every app.
   timezone: Etc/UTC
   # PUID/PGID env vars (with TZ, in the <release>-configmap ConfigMap) for

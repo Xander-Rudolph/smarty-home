@@ -1,0 +1,27 @@
+# Values for the install test in CI: chart-testing (ct install) installs the
+# chart with each ci/*-values.yaml into a throwaway kind cluster. A bare
+# cluster has no Traefik, NFS server or LAN, so this uses node-local storage
+# and leaves out what would reach beyond the test cluster.
+global:
+  domain: example.com
+  # A documentation-only address (RFC 5737): AdGuard's DNS hostPort binds to
+  # it, so it can't take over the kind node's own DNS, and the DNS rewrites
+  # point at it.
+  lanIP: 192.0.2.10
+  storageMode: hostPath
+  hostPath: /tmp/smarty-home
+  # The routes are Traefik CRDs, which kind doesn't have.
+  enableTraefikRoutes: false
+
+debug:
+  # Media on the node as well, instead of the NFS share.
+  useLocalStore: true
+  mediaCapacity: 1Gi
+
+# NetAlertX scans the network it runs on.
+netalertx:
+  enabled: false
+
+# CrowdSec registers with CrowdSec's online API at every start.
+crowdsec:
+  enabled: false

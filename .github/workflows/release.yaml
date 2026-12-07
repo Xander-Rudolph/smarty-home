@@ -1,0 +1,91 @@
+name: Release charts
+
+# Publishes each chart version that isn't in the registry yet as an OCI
+# artifact: oci://ghcr.io/<owner>/charts/<chart>. Raise the chart's version
+# to release a change.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "charts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# One run at a time, without dropping waiting runs (each publishes its own
+# commit's versions).
+concurrency:
+  group: release-charts
+  queue: max
+
+# Actions are pinned to commit SHAs; Dependabot updates them with the
+# version comments.
+jobs:
+  release:
+    # Only main is released, also when started by hand.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # History for the "changed but not released" check below.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Helm 3 (the runner image ships Helm 4).
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.2
+
+      - name: Log in to GitHub Container Registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Package and push new chart versions
+        env:
+          OWNER: ${{ github.repository_owner }}
+          # The commit main pointed to before this push (empty when started
+          # by hand).
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # Repositories of the charts' dependencies.
+          helm repo add crowdsec https://crowdsecurity.github.io/helm-charts
+          # OCI references must be lowercase.
+          registry="oci://ghcr.io/${OWNER,,}/charts"
+          for chart in charts/*/; do
+            [ -f "$chart/Chart.yaml" ] || continue
+            name=$(helm show chart "$chart" | sed -n 's/^name: //p')
+            version=$(helm show chart "$chart" | sed -n 's/^version: //p')
+            if out=$(helm show chart "$registry/$name" --version "$version" 2>&1); then
+              echo "$name $version is already in $registry"
+              # A pushed change without a new version (a Dependabot update,
+              # or two pull requests that raised the version to the same
+              # number) isn't released.
+              if [ -n "${BEFORE:-}" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null \
+                && ! git diff --quiet "$BEFORE" HEAD -- "$chart"; then
+                msg="$name changed, but $version is already published: raise version in ${chart}Chart.yaml to release the change"
+                echo "::warning file=${chart}Chart.yaml::$msg"
+                echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              continue
+            # Not published yet: "not found" for a new version of an existing
+            # package, 403/denied while the package doesn't exist. Anything
+            # else (5xx, timeout) stops here, so a published version is never
+            # pushed again.
+            elif ! grep -qE 'not found|403 Forbidden|denied' <<<"$out"; then
+              printf 'Could not check %s %s in %s:\n%s\n' "$name" "$version" "$registry" "$out" >&2
+              exit 1
+            fi
+            helm dependency build "$chart"
+            helm lint "$chart"
+            helm package "$chart" --destination .packages
+            helm push ".packages/$name-$version.tgz" "$registry"
+            echo "Published $name $version: \`helm install <release> $registry/$name --version $version\`" >> "$GITHUB_STEP_SUMMARY"
+          done

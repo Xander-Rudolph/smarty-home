@@ -20,6 +20,25 @@ helm dependency update
 helm upgrade -i smartyhome . -n smarty-home --create-namespace -f values.local.yaml
 ```
 
+## Releases and CI
+Pull requests that change a chart are linted and installed into a throwaway
+kind cluster with chart-testing (`.github/workflows/lint-test.yaml`; the
+install uses `charts/smarty-home/ci/*-values.yaml`). The lint also requires a
+higher `version` in the chart's `Chart.yaml` than on `main`, except on
+Dependabot's pull requests, which can't raise it. A pull request that changes
+the workflows tests every chart.
+
+Each new chart version merged to `main` is published to GitHub's container
+registry (`.github/workflows/release.yaml`), under this repository's owner
+in lowercase. A change merged without a new version, such as a Dependabot
+update, is released with the next version; the release run shows a warning
+until then.
+
+```
+helm upgrade -i smartyhome oci://ghcr.io/<owner>/charts/smarty-home --version <version> \
+  -n smarty-home --create-namespace -f values.local.yaml
+```
+
 ## microk8s notes (older setup, untested with this chart)
 When running in a microk8s cluster, use the following to enable the ingress traffic to the machine:
 ```

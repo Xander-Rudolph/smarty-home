@@ -8,6 +8,9 @@
 # to; their image tags are still updated. After
 # merging a crowdsec bump, run `helm dependency update` in charts/smarty-home
 # before upgrading; it fetches only the crowdsec package (git-ignored).
+# Dependabot doesn't raise the chart's own version: the lint skips that
+# check on its pull requests, and merged updates reach the chart registry
+# with the next version bump.
 #
 # Versions are only compared within the same tag style: eclipse-mosquitto
 # stays on -alpine tags, and v-prefixed tags are handled. Date-versioned
