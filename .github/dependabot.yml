@@ -1,0 +1,49 @@
+# Weekly dependency update PRs (Mondays, 06:00 UTC).
+#
+# helm: one entry covers the umbrella chart and every subchart. In each
+# directory it bumps Chart.yaml dependencies from chart repositories (crowdsec;
+# Chart.lock is regenerated) and the image tags in values.yaml
+# (image.repository + image.tag). The local file:// subcharts have no
+# repository to check, so they never get PRs. After merging, run
+# `helm dependency update` in charts/smarty-home before upgrading: Helm
+# installs the packaged charts/*.tgz (git-ignored), not the folders.
+#
+# Versions are only compared within the same tag style: eclipse-mosquitto
+# stays on -alpine tags, and v-prefixed tags are handled. Date-versioned
+# images (home-assistant, cloudflared, netalertx) count the yearly rollover as
+# a major update, so majors are not ignored across the board.
+version: 2
+updates:
+  - package-ecosystem: "helm"
+    directories:
+      - "/charts/smarty-home"
+      - "/charts/smarty-home/charts/*"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+    # Patch and minor bumps arrive as one grouped PR; majors one PR each.
+    groups:
+      helm-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    open-pull-requests-limit: 15
+    ignore:
+      # Keycloak 26.8 supports Postgres 14-18; a major bump needs a dump and
+      # restore of the Keycloak database, so it stays manual.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
