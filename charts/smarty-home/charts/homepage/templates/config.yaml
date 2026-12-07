@@ -1,0 +1,76 @@
+{{- /*
+Homepage config files. Built as data and written with toYaml, so Homepage's
+own {{HOMEPAGE_VAR_*}} placeholders (filled from env at runtime) pass through
+Helm untouched.
+*/ -}}
+{{- $ns := .Release.Namespace -}}
+{{- $haToken := lookup "v1" "Secret" $ns .Values.homeassistantTokenSecret -}}
+{{- $groups := list -}}
+{{- range .Values.groups }}
+{{- $items := list -}}
+{{- range .apps }}
+{{- $svc := dict "icon" .icon "description" .description -}}
+{{- if .subdomain }}
+{{- $_ := set $svc "href" (printf "https://%s.%s%s" .subdomain $.Values.global.domain (tpl (.path | default "") $)) }}
+{{- end }}
+{{- with .monitor }}{{ $_ := set $svc "siteMonitor" (tpl . $) }}{{ end }}
+{{- with .app }}
+{{- $_ := set $svc "namespace" $ns }}
+{{- $_ := set $svc "app" . }}
+{{- end }}
+{{- with .podSelector }}{{ $_ := set $svc "podSelector" (tpl . $) }}{{ end }}
+{{- if eq (.widget | default "") "adguard" }}
+{{- $_ := set $svc "widget" (dict "type" "adguard" "url" $.Values.adguard.url "username" $.Values.adguard.username "password" "{{HOMEPAGE_VAR_ADGUARD_PASSWORD}}") }}
+{{- else if eq (.widget | default "") "netalertx" }}
+{{- $_ := set $svc "widget" (dict "type" "netalertx" "url" $.Values.netalertx.url "key" "{{HOMEPAGE_VAR_NETALERTX_TOKEN}}" "version" 2) }}
+{{- else if eq (.widget | default "") "frigate" }}
+{{- $_ := set $svc "widget" (dict "type" "frigate" "url" $.Values.frigate.url "enableRecentEvents" true) }}
+{{- else if and (eq (.widget | default "") "homeassistant") $haToken }}
+{{- $_ := set $svc "widget" (dict "type" "homeassistant" "url" "http://homeassist:8123" "key" "{{HOMEPAGE_VAR_HOMEASSISTANT_TOKEN}}") }}
+{{- end }}
+{{- $items = append $items (dict .name $svc) }}
+{{- end }}
+{{- $groups = append $groups (dict .name $items) }}
+{{- end }}
+{{- $settings := dict
+  "title" .Values.title
+  "theme" .Values.theme
+  "color" .Values.color
+  "headerStyle" "clean"
+  "statusStyle" "dot"
+  "hideVersion" true
+-}}
+{{- $widgets := list
+  (dict "kubernetes" (dict
+    "cluster" (dict "show" true "cpu" true "memory" true "showLabel" true "label" "cluster")
+    "nodes" (dict "show" true "cpu" true "memory" true "showLabel" true)))
+  (dict "datetime" (dict "text_size" "md" "format" (dict "dateStyle" "long" "timeStyle" "short")))
+-}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+data:
+  settings.yaml: |
+    {{- toYaml $settings | nindent 4 }}
+    # Written by hand: a Helm dict would sort the groups alphabetically, and
+    # Homepage shows them in layout order.
+    layout:
+    {{- range .Values.groups }}
+      {{ .name | quote }}:
+        style: row
+        columns: 3
+    {{- end }}
+  services.yaml: |
+    {{- toYaml $groups | nindent 4 }}
+  widgets.yaml: |
+    {{- toYaml $widgets | nindent 4 }}
+  bookmarks.yaml: |
+    {{- toYaml .Values.bookmarks | nindent 4 }}
+  kubernetes.yaml: |
+    mode: cluster
+  docker.yaml: ""
+  custom.css: ""
+  custom.js: ""

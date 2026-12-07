@@ -1,0 +1,117 @@
+# Managed by the smarty-home Helm chart (charts/homeassist/files/packages).
+# Mounted read-only at /config/packages/smarty; change the chart, not this file.
+#
+# Sun-driven night mode with phone alerts through ntfy:
+#   - input_boolean.night_mode turns on at sunset and off at sunrise. The Sun
+#     integration uses the home location from onboarding (or the chart's
+#     homeassist.location values).
+#   - While night mode is on, an open garage door or an unlocked lock sends a
+#     high-priority push.
+#   - script.notify_phone is the single place that talks to ntfy; call it from
+#     your own automations.
+
+input_boolean:
+  night_mode:
+    name: Night mode
+    icon: mdi:weather-night
+
+rest_command:
+  ntfy_publish:
+    url: !env_var NTFY_URL
+    method: POST
+    headers:
+      Authorization: !env_var NTFY_AUTHORIZATION
+      Title: "{{ title }}"
+      Priority: "{{ priority }}"
+      Tags: "{{ tags }}"
+    payload: "{{ message }}"
+    content_type: "text/plain; charset=utf-8"
+
+script:
+  notify_phone:
+    alias: Notify phone (ntfy)
+    mode: queued
+    fields:
+      title:
+        description: Notification title
+        example: Garage
+      message:
+        description: Notification body
+        example: The garage door is open
+      priority:
+        description: "min, low, default, high or urgent"
+        example: high
+      tags:
+        description: ntfy tags (emoji shortcodes)
+        example: warning
+    sequence:
+      - action: rest_command.ntfy_publish
+        data:
+          title: "{{ title | default('Home') }}"
+          message: "{{ message }}"
+          priority: "{{ priority | default('default') }}"
+          tags: "{{ tags | default('house') }}"
+
+automation:
+  - id: smarty_night_mode_on
+    alias: Night mode on at sunset
+    triggers:
+      - trigger: sun
+        event: sunset
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.night_mode
+
+  - id: smarty_night_mode_off
+    alias: Night mode off at sunrise
+    triggers:
+      - trigger: sun
+        event: sunrise
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.night_mode
+
+  - id: smarty_night_open_doors
+    alias: Garage open or lock unlocked at night
+    description: >-
+      Runs when night mode starts and whenever a garage door opens or a lock
+      unlocks during the night. Matches any cover with device class "garage"
+      (e.g. the ratgdo) and every lock entity, so no entity IDs are needed.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.night_mode
+        to: "on"
+      - trigger: template
+        value_template: >-
+          {{ (states.cover | selectattr('attributes.device_class', 'defined')
+                | selectattr('attributes.device_class', 'eq', 'garage')
+                | selectattr('state', 'in', ['open', 'opening']) | list | count > 0)
+             or (states.lock | selectattr('state', 'in', ['unlocked', 'open'])
+                | list | count > 0) }}
+    conditions:
+      - condition: state
+        entity_id: input_boolean.night_mode
+        state: "on"
+    actions:
+      - variables:
+          open_garages: >-
+            {{ states.cover | selectattr('attributes.device_class', 'defined')
+               | selectattr('attributes.device_class', 'eq', 'garage')
+               | selectattr('state', 'in', ['open', 'opening'])
+               | map(attribute='name') | list }}
+          unlocked: >-
+            {{ states.lock | selectattr('state', 'in', ['unlocked', 'open'])
+               | map(attribute='name') | list }}
+      - condition: template
+        value_template: "{{ (open_garages | count) + (unlocked | count) > 0 }}"
+      - action: script.notify_phone
+        data:
+          title: Open after dark
+          message: >-
+            {% if open_garages %}Open: {{ open_garages | join(', ') }}. {% endif %}
+            {%- if unlocked %}Unlocked: {{ unlocked | join(', ') }}.{% endif %}
+          priority: high
+          tags: warning

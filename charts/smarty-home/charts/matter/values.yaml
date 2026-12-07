@@ -1,0 +1,30 @@
+# Matter controller for Home Assistant's Matter integration. The Python Matter
+# Server was archived in June 2026; this is its Matter.js successor, which keeps
+# a compatible WebSocket API. In Home Assistant: Settings > Devices & services
+# > Add > Matter, URL ws://localhost:<port>/ws (both pods use the host network).
+image:
+  repository: ghcr.io/matter-js/matterjs-server
+  # Pinned; upgrade by changing the tag.
+  tag: "1.6.1"
+  pullPolicy: IfNotPresent
+
+# Dashboard (pairing, device list) at https://matter.<domain>, behind SSO.
+# Home Assistant itself connects to ws://localhost:<port>/ws directly.
+route:
+  enabled: true
+  subdomain: matter
+  sso: true
+
+# WebSocket port. 5580 was the Python server's default; check the Matter.js
+# server's log on first start and change this if it differs.
+port: 5580
+
+# Extra server arguments (e.g. to pin the LAN interface).
+extraArgs: []
+
+# The image runs as node (1000:1000). An init container gives that user the
+# data directory, which kubelet creates root-owned on hostPath storage.
+runAsUser: 1000
+runAsGroup: 1000
+
+resources: {}

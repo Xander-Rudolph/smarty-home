@@ -1,0 +1,84 @@
+{{- $deny := list -}}
+{{- range .Values.lanOnlyPaths }}
+{{- $deny = append $deny (dict "hostname" (printf "%s.%s" .host $.Values.global.domain) "path" .path "service" "http_status:404") }}
+{{- end -}}
+{{- $ingress := concat $deny .Values.extraIngress (list
+  (dict "hostname" (printf "*.%s" .Values.global.domain) "service" .Values.origin.service "originRequest" (dict "noTLSVerify" .Values.origin.noTLSVerify))
+  (dict "service" "http_status:404")
+) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "smarty.fullname" . }}-config
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    no-autoupdate: true
+    ingress:
+      {{- toYaml $ingress | nindent 6 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "smarty.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ $ingress | toJson | sha256sum }}
+      labels:
+        {{- include "smarty.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        sysctls:
+          # Lets cloudflared's ICMP proxy run as the image's non-root user.
+          - name: net.ipv4.ping_group_range
+            value: "65532 65532"
+      containers:
+        - name: cloudflared
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The image's entrypoint is "cloudflared"; flags go before "run".
+          args: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yaml", "--metrics", "0.0.0.0:2000", "run"]
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.tokenSecret.name }}
+                  key: {{ .Values.tokenSecret.key }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: metrics
+              containerPort: 2000
+          # /ready is 200 only with an active connection to Cloudflare.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+          livenessProbe:
+            httpGet:
+              path: /healthcheck
+              port: metrics
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/cloudflared
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "smarty.fullname" . }}-config

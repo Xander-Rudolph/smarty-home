@@ -1,0 +1,53 @@
+{{- $u := .Values.initialUser -}}
+{{- $email := $u.email | default (printf "%s@%s" $u.username .Values.global.domain) -}}
+{{- /* Realm import ignores credentials[].temporary, so the user's requiredActions
+ask for a new password (and TOTP) at first login. */ -}}
+{{- $realm := dict
+  "realm" .Values.global.sso.realm
+  "displayName" "Smarty Home"
+  "enabled" true
+  "loginWithEmailAllowed" true
+  "bruteForceProtected" true
+  "users" (list (dict
+    "username" $u.username
+    "email" $email
+    "firstName" $u.firstName
+    "lastName" $u.lastName
+    "enabled" true
+    "emailVerified" true
+    "credentials" (list (dict "type" "password" "value" "${SMARTY_INITIAL_PASSWORD}" "temporary" true))
+    "requiredActions" (concat (list "UPDATE_PASSWORD") (ternary (list "CONFIGURE_TOTP") (list) $u.requireTotp))
+  ))
+  "clients" (list (dict
+    "clientId" "oauth2-proxy"
+    "name" "Smarty Home SSO (oauth2-proxy)"
+    "enabled" true
+    "protocol" "openid-connect"
+    "publicClient" false
+    "clientAuthenticatorType" "client-secret"
+    "secret" "${OAUTH2_PROXY_CLIENT_SECRET}"
+    "standardFlowEnabled" true
+    "directAccessGrantsEnabled" false
+    "redirectUris" (list (printf "%s/oauth2/callback" (include "sso.url" .)))
+    "webOrigins" (list (include "sso.url" .))
+    "attributes" (dict "pkce.code.challenge.method" "S256")
+    "protocolMappers" (list
+      (dict "name" "aud-oauth2-proxy" "protocol" "openid-connect" "protocolMapper" "oidc-audience-mapper"
+        "config" (dict "included.client.audience" "oauth2-proxy" "id.token.claim" "true" "access.token.claim" "true" "introspection.token.claim" "true"))
+      (dict "name" "groups" "protocol" "openid-connect" "protocolMapper" "oidc-group-membership-mapper"
+        "config" (dict "claim.name" "groups" "full.path" "true" "id.token.claim" "true" "access.token.claim" "true" "userinfo.token.claim" "true"))
+    )
+  ))
+-}}
+# Imported by Keycloak on start only if the realm does not exist yet.
+# ${...} values are filled in from the Keycloak container's environment.
+# No top-level "clientScopes": that would stop Keycloak creating the defaults.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  labels:
+    {{- include "sso.labels" (dict "ctx" . "component" "keycloak") | nindent 4 }}
+data:
+  {{ .Values.global.sso.realm }}-realm.json: |
+    {{- $realm | toPrettyJson | nindent 4 }}

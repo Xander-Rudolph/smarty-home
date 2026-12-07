@@ -3,9 +3,29 @@ kind: ConfigMap
 metadata:
   name: "{{ include ".helm.fullname" . }}-startup"
 data:
+  # Copied to /config only when no configuration.yaml exists yet.
   configuration.yaml: |
-    # Loads default set of integrations. Do not remove.
+    # Loads default set of integrations (Sun, discovery, mobile app...). Do not remove.
     default_config:
+
+    homeassistant:
+      {{- with .Values.location }}
+      # Any core key here makes all of Settings > System > General read-only,
+      # so the time zone is only written along with a location.
+      {{- range $k, $v := . }}
+      {{ $k }}: {{ $v | toJson }}
+      {{- end }}
+      time_zone: {{ $.Values.global.timezone | quote }}
+      {{- end }}
+      # Chart-managed packages live in packages/smarty; add your own next to it.
+      packages: !include_dir_named packages
+
+    # Sunrise/sunset for the home location (also part of default_config).
+    sun:
+
+    # Reverse proxy (Traefik): since HA 2026.8 these settings are made in the UI,
+    # Settings > System > Network > HTTP server: turn on "Trust X-Forwarded-For"
+    # and add the k3s pod network ({{ .Values.global.podCIDR }}) to "Trusted proxies".
 
     # Load frontend themes from the themes folder
     frontend:
@@ -18,3 +38,17 @@ data:
     automation: !include automations.yaml
     script: !include scripts.yaml
     scene: !include scenes.yaml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: "{{ include ".helm.fullname" . }}-packages"
+data:
+  {{- if .Values.packages.nightMode }}
+  smarty_night.yaml: |
+    {{- .Files.Get "files/packages/smarty_night.yaml" | nindent 4 }}
+  {{- end }}
+  {{- if and .Values.packages.nightMode .Values.packages.frigateAlerts }}
+  smarty_frigate.yaml: |
+    {{- .Files.Get "files/packages/smarty_frigate.yaml" | nindent 4 }}
+  {{- end }}

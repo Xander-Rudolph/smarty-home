@@ -1,0 +1,127 @@
+{{- $haToken := lookup "v1" "Secret" .Release.Namespace .Values.homeassistantTokenSecret -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "smarty.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "smarty.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "smarty.fullname" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # Homepage writes into /app/config (logs, and any config file its
+      # version expects but the chart doesn't ship, which it copies from its
+      # skeleton). So /app/config is a writable emptyDir filled from the
+      # ConfigMap on every start; a read-only mount makes it exit.
+      initContainers:
+        - name: config
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command: ["sh", "-c", "cp -L /config-src/*.yaml /config-src/*.css /config-src/*.js /app/config/"]
+          volumeMounts:
+            - name: config-src
+              mountPath: /config-src
+              readOnly: true
+            - name: config
+              mountPath: /app/config
+      containers:
+        - name: homepage
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: MY_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # Host names the page may be served under; the pod IP is for the
+            # kubelet's probes.
+            - name: HOMEPAGE_ALLOWED_HOSTS
+              value: "$(MY_POD_IP):3000,{{ .Values.route.subdomain }}.{{ .Values.global.domain }}"
+            - name: LOG_TARGETS
+              value: stdout
+            - name: HOMEPAGE_VAR_ADGUARD_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.adguard.secretName }}
+                  key: {{ .Values.adguard.passwordKey }}
+                  optional: true
+            - name: HOMEPAGE_VAR_NETALERTX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.netalertx.secretName }}
+                  key: {{ .Values.netalertx.tokenKey }}
+                  optional: true
+            {{- if $haToken }}
+            - name: HOMEPAGE_VAR_HOMEASSISTANT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.homeassistantTokenSecret }}
+                  key: token
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/healthcheck
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /api/healthcheck
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /app/config
+      volumes:
+        - name: config-src
+          configMap:
+            name: {{ include "smarty.fullname" . }}
+        - name: config
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+  selector:
+    {{- include "smarty.selectorLabels" . | nindent 4 }}
+---
+{{ include "smarty.route" (dict "ctx" . "port" 3000) }}

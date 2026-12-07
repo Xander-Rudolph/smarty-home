@@ -3,3 +3,5 @@
 **/*.tgz
 .env
 **/*.ps1
+# per-house values and notes (network names, addresses)
+**/*.local.*

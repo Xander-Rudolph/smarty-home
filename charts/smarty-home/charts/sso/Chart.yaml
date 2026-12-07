@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sso
+description: Keycloak, Postgres and oauth2-proxy single sign-on in front of Traefik routes
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

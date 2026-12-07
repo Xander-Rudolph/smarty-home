@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "smarty.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "smarty.selectorLabels" . | nindent 8 }}
+    spec:
+      # Matter needs IPv6 link-local and mDNS on the LAN segment.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      initContainers:
+        - name: own-data
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # chown needs root; the server itself runs as runAsUser.
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          command:
+            - sh
+            - -c
+            - |
+              want={{ .Values.runAsUser }}:{{ .Values.runAsGroup }}
+              [ "$(stat -c %u:%g /data)" = "$want" ] || chown -R "$want" /data
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: matter
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            runAsUser: {{ .Values.runAsUser }}
+            runAsGroup: {{ .Values.runAsGroup }}
+          {{- with .Values.extraArgs }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: TZ
+              value: {{ .Values.global.timezone | quote }}
+          ports:
+            - name: ws
+              containerPort: {{ .Values.port }}
+          # Readiness only: a wrong port should not restart-loop the server.
+          readinessProbe:
+            tcpSocket:
+              port: ws
+            initialDelaySeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-{{ include "smarty.fullname" . }}-pvc
+---
+{{ include "smarty.storage" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: ws
+      port: {{ .Values.port }}
+      targetPort: {{ .Values.port }}
+  selector:
+    {{- include "smarty.selectorLabels" . | nindent 4 }}
+---
+{{ include "smarty.route" (dict "ctx" . "port" .Values.port) }}

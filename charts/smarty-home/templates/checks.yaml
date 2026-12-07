@@ -1,0 +1,10 @@
+{{- /*
+Checks across subcharts; renders nothing.
+
+Routes with route.sso: true reference the SSO middleware whenever
+global.sso.enabled is on, but only the sso subchart creates it. Without it
+Traefik drops those routes, so both switches must be off together.
+*/ -}}
+{{- if and .Values.global.sso.enabled (not .Values.sso.enabled) }}
+{{- fail (printf "sso.enabled is false but global.sso.enabled is true: routes with route.sso: true would use the %s middleware, which only the sso app creates. Set global.sso.enabled: false too." .Values.global.sso.middleware) }}
+{{- end }}

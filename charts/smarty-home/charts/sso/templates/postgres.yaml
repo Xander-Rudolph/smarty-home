@@ -1,0 +1,63 @@
+{{ include "smarty.storage" . }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak-db
+  labels:
+    {{- include "sso.labels" (dict "ctx" . "component" "keycloak-db") | nindent 4 }}
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sso.selectorLabels" (dict "ctx" . "component" "keycloak-db") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sso.selectorLabels" (dict "ctx" . "component" "keycloak-db") | nindent 8 }}
+    spec:
+      containers:
+        - name: postgres
+          image: "{{ .Values.postgres.image.repository }}:{{ .Values.postgres.image.tag }}"
+          imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          env:
+            - name: POSTGRES_DB
+              value: keycloak
+            - name: POSTGRES_USER
+              value: keycloak
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.secretName }}
+                  key: db-password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "keycloak", "-d", "keycloak"]
+            periodSeconds: 10
+          volumeMounts:
+            # Postgres 18+ keeps PGDATA in /var/lib/postgresql/<major>/docker.
+            - name: data
+              mountPath: /var/lib/postgresql
+              subPath: postgres
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-{{ include "smarty.fullname" . }}-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-db
+  labels:
+    {{- include "sso.labels" (dict "ctx" . "component" "keycloak-db") | nindent 4 }}
+spec:
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+  selector:
+    {{- include "sso.selectorLabels" (dict "ctx" . "component" "keycloak-db") | nindent 4 }}

@@ -1,0 +1,32 @@
+# Managed by the smarty-home Helm chart (charts/homeassist/files/packages).
+#
+# Pushes Frigate review alerts (person, car, ...) to the phone while night
+# mode is on. Needs Home Assistant's MQTT integration pointed at the chart's
+# broker: Settings > Devices & services > Add > MQTT, broker "mosquitto",
+# port 1883, user "homeassistant", password from the mqtt-credentials Secret.
+# Home Assistant doesn't retry an MQTT trigger that failed at startup, so after
+# adding MQTT, restart Home Assistant (or Developer tools > YAML > Automations).
+
+automation:
+  - id: smarty_frigate_night_alert
+    alias: Camera alert at night
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: mqtt
+        topic: frigate/reviews
+        value_template: "{{ value_json.type }}"
+        payload: new
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.payload_json.after.severity == 'alert' }}"
+      - condition: state
+        entity_id: input_boolean.night_mode
+        state: "on"
+    actions:
+      - action: script.notify_phone
+        data:
+          title: "{{ trigger.payload_json.after.camera | replace('_', ' ') | title }}"
+          message: "Detected: {{ trigger.payload_json.after.data.objects | join(', ') }}"
+          priority: high
+          tags: rotating_light

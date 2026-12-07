@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: "{{ include ".helm.fullname" . }}-config"
+  labels:
+    {{- include ".helm.labels" . | nindent 4 }}
+data:
+  mosquitto.conf: |
+    # Managed by the smarty-home chart. Mosquitto 2.x only listens on loopback
+    # unless a listener is configured, so this file is required.
+    persistence true
+    persistence_location /mosquitto/data/
+    log_dest stdout
+
+    listener 1883
+    allow_anonymous false
+    password_file /mosquitto/auth/passwd

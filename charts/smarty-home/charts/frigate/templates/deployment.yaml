@@ -5,15 +5,22 @@ metadata:
   labels:
     {{- include ".helm.labels" . | nindent 4 }}
 spec:
+  replicas: {{ .Values.replicas }}
+  # One pod at a time: the config PVC and the GPU are node-local.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include ".helm.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
       annotations:
+        checksum/startup-config: {{ include (print $.Template.BasePath "/startup-config.yaml") . | sha256sum }}
+        # Camera logins reach Frigate as env vars, read only at start.
+        checksum/camera-accounts: {{ .Values.cameraAccounts | toJson | sha256sum }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
       labels:
         {{- include ".helm.selectorLabels" . | nindent 8 }}
     spec:
@@ -27,23 +34,67 @@ spec:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       initContainers:
       - name: set-conf-yml
-        image: busybox:latest
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         volumeMounts:
           - name: config-vol
             mountPath: /config
           - name: file-config
             mountPath: /preload        
+        {{- if .Values.overwriteConfig }}
+        # overwriteConfig: the chart's config.yml replaces the live one on every
+        # start (edits made in Frigate's UI are kept as config.yml.bak).
+        command: ['sh', '-c', "if [ -f /config/config.yml ]; then cp /config/config.yml /config/config.yml.bak; fi; cat /preload/config.yml > /config/config.yml"]
+        {{- else }}
+        # Seed config.yml on first start only; afterwards Frigate's UI owns it.
         command: ['sh', '-c', "if [ ! -f /config/config.yml ]; then cat /preload/config.yml > /config/config.yml; fi"]
+        {{- end }}
       containers:
         - name: {{ include ".helm.fullname" . }}
           securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
+            {{- if eq .Values.gpu.mode "privileged" }}
+            # Every host device is visible; Frigate picks the Intel GPU itself
+            # (vainfo with the iHD driver fails on other vendors' nodes).
+            privileged: true
+            {{- else if eq .Values.gpu.mode "devicePlugin" }}
+            capabilities:
+              # Lets intel_gpu_top read GPU usage for Frigate's system stats.
+              add: ["PERFMON"]
+            {{- end }}
+            {{- with .Values.securityContext }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- if .Values.image.env }}
-          env: 
-            {{- toYaml .Values.image.env | nindent 12 }}
-          {{- end }}
+          env:
+            # Substituted into config.yml's mqtt.password ("{FRIGATE_MQTT_PASSWORD}").
+            - name: FRIGATE_MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mqtt.secretName }}
+                  key: {{ .Values.mqtt.user }}
+            # Camera logins, substituted into the go2rtc stream URLs.
+            {{- range $name, $acct := .Values.cameraAccounts.accounts }}
+            {{- $env := $name | upper | replace "-" "_" }}
+            - name: FRIGATE_{{ $env }}_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.cameraAccounts.secretName }}
+                  key: {{ $name }}-username-url
+            - name: FRIGATE_{{ $env }}_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.cameraAccounts.secretName }}
+                  key: {{ $name }}-password-url
+            {{- end }}
+            {{- if ne .Values.gpu.mode "none" }}
+            # Intel media driver for VAAPI decoding on the iGPU.
+            - name: LIBVA_DRIVER_NAME
+              value: iHD
+            {{- end }}
+            {{- with .Values.image.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: "{{ .Release.Name }}-configmap"
@@ -52,14 +103,28 @@ spec:
             - name: http
               containerPort: {{ .Values.image.containerPort }}
               protocol: TCP
+            - name: http-auth
+              containerPort: {{ .Values.image.authPort }}
+              protocol: TCP
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- $res := deepCopy (.Values.resources | default dict) }}
+            {{- if eq .Values.gpu.mode "devicePlugin" }}
+            {{- /* The plugin injects only the Intel GPU's device nodes. */}}
+            {{- $_ := set $res "limits" (merge (dict .Values.gpu.devicePlugin.resource 1) ($res.limits | default dict)) }}
+            {{- end }}
+            {{- toYaml $res | nindent 12 }}
           volumeMounts:
             - name: config-vol
               mountPath: /config
             - name: media-vol
-              mountPath: /media
+              mountPath: /media/frigate
+            - name: dshm
+              mountPath: /dev/shm
       volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.shmSize }}
         - name: config-vol
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-{{ include ".helm.fullname" . }}-pvc

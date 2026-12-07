@@ -1,11 +1,33 @@
 image:
   repository: eclipse-mosquitto
-  tag: "latest"
-  pullPolicy: Always
+  tag: "2.1.4-alpine"
+  pullPolicy: IfNotPresent
   hostname: mqtt
 
 service:
   type: ClusterIP
+  port: 1883
+
+# Clients that get a generated password in the "mqtt-credentials" Secret
+# (key = username). Home Assistant's MQTT integration is set up in its UI with
+# the "homeassistant" user; Frigate and NetAlertX read theirs from the Secret.
+# "ratgdo" is for the garage-door board if it runs the MQTT firmware.
+auth:
+  secretName: mqtt-credentials
+  users:
+    - homeassistant
+    - frigate
+    - netalertx
+    - ratgdo
+
+# Expose MQTT on the node's LAN IP (hostPort), for devices outside the cluster
+# such as a ratgdo running MQTT firmware. With the ESPHome firmware Home
+# Assistant talks to the board directly and this can stay off.
+lan:
+  enabled: false
+  hostPort: 1883
+
+resources: {}
 
 serviceAccount:
   create: true

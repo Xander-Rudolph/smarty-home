@@ -1,0 +1,44 @@
+# Read-only access for the cluster widget (nodes, CPU/memory) and the per-app
+# pod status (rules from gethomepage.dev's Kubernetes install).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, pods, nodes]
+    verbs: [get, list]
+  - apiGroups: [extensions, networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list]
+  - apiGroups: [traefik.io]
+    resources: [ingressroutes]
+    verbs: [get, list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Namespace }}-{{ include "smarty.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "smarty.fullname" . }}
+    namespace: {{ .Release.Namespace }}

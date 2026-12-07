@@ -1,0 +1,183 @@
+{{- $uiPw := include "smarty.secretValue" (dict "ctx" . "secret" .Values.ui.secretName "key" "ui-password" "length" 24) -}}
+{{- $apiToken := include "smarty.secretValue" (dict "ctx" . "secret" .Values.ui.secretName "key" "api-token" "length" 32) -}}
+{{- /* GRAPHQL_PORT is set here as well as in the env: the image only turns
+       the env var into the backend's setting when APP_CONF_OVERRIDE is empty. */}}
+{{- $override := dict
+  "GRAPHQL_PORT" (.Values.graphqlPort | int)
+  "SCAN_SUBNETS" .Values.scanSubnets
+  "TIMEZONE" .Values.global.timezone
+  "REPORT_DASHBOARD_URL" (printf "https://%s.%s" .Values.route.subdomain .Values.global.domain)
+  "NTFY_HOST" .Values.ntfy.url
+  "NTFY_TOPIC" .Values.ntfy.topic
+  "NTFY_RUN" "on_notification"
+  "MQTT_BROKER" .Values.mqtt.broker
+  "MQTT_PORT" 1883
+  "MQTT_USER" .Values.mqtt.user
+  "MQTT_RUN" .Values.mqtt.run
+-}}
+{{- /* The chart sets the device scanners' RUN: scheduled when listed in
+       loadedPlugins, otherwise disabled. NetAlertX runs any plugin whose RUN
+       isn't "disabled", listed or not, and the image's app.conf schedules
+       ARPSCAN. Schedules are built after APP_CONF_OVERRIDE is applied. */}}
+{{- range list "ARPSCAN" "NMAPDEV" "IPNEIGH" }}
+{{- if has . $.Values.loadedPlugins }}
+{{- $_ := set $override (printf "%s_RUN" .) "schedule" }}
+{{- $_ := set $override (printf "%s_RUN_SCHD" .) $.Values.scanSchedule }}
+{{- else }}
+{{- $_ := set $override (printf "%s_RUN" .) "disabled" }}
+{{- end }}
+{{- end }}
+{{- $plugins := list -}}
+{{- range .Values.loadedPlugins }}{{ $plugins = append $plugins (printf "'%s'" .) }}{{ end -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.ui.secretName }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+  annotations:
+    # Kept on uninstall, so a reinstall reuses the generated UI password and
+    # API token.
+    helm.sh/resource-policy: keep
+type: Opaque
+stringData:
+  # NetAlertX UI login (also behind SSO on the route; the direct port
+  # http://<node-ip>:20211 has only this).
+  ui-password: {{ $uiPw | quote }}
+  ui-password-sha256: {{ sha256sum $uiPw | quote }}
+  # API_TOKEN for the API/GraphQL backend (used by the landing page widget).
+  api-token: {{ $apiToken | quote }}
+---
+# Settings written into app.conf by a startup check that the image's
+# entrypoint runs after it creates the file:
+# - TIMEZONE: the backend reads it from app.conf before APP_CONF_OVERRIDE.
+# - The UI password: the web UI reads SETPWD_* only from app.conf.
+# - The MQTT password and ntfy token: APP_CONF_OVERRIDE values are written to
+#   the container log on every start, so secrets go into the file instead.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "smarty.fullname" . }}-startup
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+data:
+  37-smarty-settings.sh: |
+    {{- include "netalertx.startupScript" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "smarty.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "smarty.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/startup: {{ include "netalertx.startupScript" . | sha256sum }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: netalertx
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Starts as root to chown /data and /tmp, then drops to uid 20211;
+          # the scanners rely on file capabilities, so privilege escalation
+          # must stay allowed (no_new_privs would break ARP scanning).
+          securityContext:
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_RAW", "NET_ADMIN", "NET_BIND_SERVICE", "CHOWN", "SETUID", "SETGID"]
+          env:
+            - name: PORT
+              value: {{ .Values.port | quote }}
+            - name: GRAPHQL_PORT
+              value: {{ .Values.graphqlPort | quote }}
+            - name: NTFY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ntfy.secretName }}
+                  key: {{ .Values.ntfy.tokenKey }}
+                  optional: true
+            - name: MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mqtt.secretName }}
+                  key: {{ .Values.mqtt.user }}
+                  optional: true
+            - name: UI_PASSWORD_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.secretName }}
+                  key: ui-password-sha256
+            - name: SMARTY_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.ui.secretName }}
+                  key: api-token
+            - name: APP_CONF_OVERRIDE
+              value: {{ $override | toJson | quote }}
+            # Applied to app.conf at every start (plugins are chosen before
+            # APP_CONF_OVERRIDE), so set the list here, not in the UI.
+            - name: LOADED_PLUGINS
+              value: {{ printf "[%s]" (join "," $plugins) | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: startup
+              mountPath: /entrypoint.d/37-smarty-settings.sh
+              subPath: 37-smarty-settings.sh
+      volumes:
+        - name: startup
+          configMap:
+            name: {{ include "smarty.fullname" . }}-startup
+            defaultMode: 0755
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-{{ include "smarty.fullname" . }}-pvc
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ .Values.port }}
+      targetPort: http
+    - name: graphql
+      port: {{ .Values.graphqlPort }}
+      targetPort: {{ .Values.graphqlPort }}
+  selector:
+    {{- include "smarty.selectorLabels" . | nindent 4 }}
+---
+{{ include "smarty.storage" . }}
+---
+{{ include "smarty.route" (dict "ctx" . "port" .Values.port) }}

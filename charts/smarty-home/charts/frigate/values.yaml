@@ -1,15 +1,137 @@
 image:
   repository: ghcr.io/blakeblackshear/frigate
-  tag: "stable"
-  pullPolicy: Always
+  # Pinned (0.18.4 includes a fix for an unauthenticated-admin issue on the
+  # API port). Upgrade by changing the tag; read the release notes first.
+  tag: "0.18.4"
+  pullPolicy: IfNotPresent
+  # 5000: unauthenticated internal UI/API (admin for anyone who reaches it).
+  # Cluster-internal only, for integrations such as the HA Frigate add-on.
   containerPort: 5000
+  # 8971: authenticated UI/API; the only port Traefik routes to.
+  authPort: 8971
   hostname: frigate
   # env:
   #   - name: TZ
   #     value: UTC
 
-config:
-  UrlBase: nvr
+route:
+  enabled: true
+  subdomain: nvr
+  sso: true
+
+mqtt:
+  host: mosquitto
+  user: frigate
+  secretName: mqtt-credentials
+
+# /dev/shm for decoded frames; raise it with more or higher-resolution cameras.
+shmSize: 512Mi
+
+# config.yml is copied in on first start only, and Frigate's UI (masks,
+# zones, config editor) owns it afterwards. true = the chart's version
+# replaces it on every start; the previous file is kept as config.yml.bak.
+overwriteConfig: false
+
+# 0 pauses Frigate (for example while a camera login is being fixed, so its
+# retries don't trip the camera's login lockout).
+replicas: 1
+
+# Intel GPU for VAAPI video decoding and the OpenVINO detector.
+# gpu, cpuDetector, detectors and model only reach config.yml on first start,
+# but the pod's GPU access always follows gpu.mode. To change them later, set
+# overwriteConfig: true for one upgrade, or edit detectors, model and
+# ffmpeg.hwaccel_args to match in Frigate's config editor.
+gpu:
+  # none:         no GPU: video is decoded on the CPU and objects are
+  #               detected by cpuDetector. Runs on any machine.
+  # devicePlugin: Intel's GPU device plugin hands the pod only the Intel GPU
+  #               nodes; Frigate runs unprivileged. Recommended.
+  # privileged:   the pod runs privileged, which exposes EVERY host device
+  #               (other GPUs, disks) to it. Frigate still only uses the
+  #               Intel GPU (iHD driver), but the isolation is gone.
+  mode: none
+  hwaccelArgs: preset-vaapi
+  devicePlugin:
+    # Deploy Intel's GPU plugin DaemonSet with this chart. false = the
+    # cluster already runs it (or the Intel device plugins operator).
+    install: true
+    image: intel/intel-gpu-plugin:0.37.3
+    # gpu.intel.com/i915 for GPUs on the i915 driver (Gen12 iGPUs such as
+    # Iris Xe; check `readlink /sys/class/drm/renderD128/device/driver`),
+    # gpu.intel.com/xe for the xe driver.
+    resource: gpu.intel.com/i915
+
+# Object detector when gpu.mode is none:
+#   openvino: OpenVINO on the CPU with the bundled SSDLite MobileNet v2 model.
+#             Frigate's recommended CPU option; x86-64 only (Intel 6th gen
+#             or newer; AMD works too).
+#   cpu:      Frigate's TFLite CPU detector. Much slower, but it also runs on
+#             ARM boards such as a Raspberry Pi, where OpenVINO doesn't.
+cpuDetector: openvino
+
+# Frigate's own detectors/model blocks; they replace the choice above.
+# Empty = OpenVINO on the Intel GPU when gpu.mode is set, else cpuDetector.
+detectors: {}
+model: {}
+
+objects:
+  - person
+  - car
+  - dog
+  - cat
+
+retention:
+  continuousDays: 0   # all footage; 0 = only keep motion/review footage
+  motionDays: 7
+  reviewDays: 30      # alerts, detections and snapshots
+
+# Logins Frigate uses to pull the camera streams, kept in this Secret and
+# substituted into the stream URLs from env vars (FRIGATE_<NAME>_USER and
+# FRIGATE_<NAME>_PASSWORD, URL-encoded by the chart). An empty password is
+# generated once, with upper/lower case, digits and the symbols - and _ (for
+# cameras that enforce complex passwords); create the same user with it on
+# each camera that uses the account (see the chart readme). Every account
+# needs a username. A change here restarts Frigate; after editing or deleting
+# the Secret by hand, run `kubectl rollout restart deploy/frigate`.
+cameraAccounts:
+  secretName: frigate-camera-credentials
+  accounts: {}
+  #  avigilon:
+  #    username: frigate
+  #    password: ""
+
+# Stream defaults per camera model; a camera's own keys win.
+cameraTypes:
+  avigilon:
+    port: 554
+    # The camera shows its own URIs under Setup > Compression and Image Rate
+    # > RTSP Stream URI; newer firmware may add a /rtsp prefix.
+    mainPath: /defaultPrimary?streamType=u
+    subPath: /defaultSecondary?streamType=u
+    # Set the camera's secondary stream to H.264 1280x720 at 5 fps.
+    detect:
+      width: 1280
+      height: 720
+      fps: 5
+
+# cameras.<name>: the name is permanent (recordings are filed under it);
+# letters, digits, _ and - only.
+#   host: camera IP (give it a DHCP reservation on the router)
+#   type: a cameraTypes entry, or set port/mainPath/subPath directly
+#   account: a cameraAccounts entry (omit for a camera without a login)
+#   subPath: empty = detect on the main stream
+#   detect: Frigate's detect block (width/height of the sub stream, fps)
+#   pullWith: go2rtc (default) or ffmpeg. go2rtc's own RTSP client answers
+#     Digest logins without qop; if a camera rejects the right password
+#     ("wrong user/pass" in the log), ffmpeg pulls it with full Digest
+#     support instead.
+#   rtspOptions: go2rtc source options (default "#backchannel=0": don't
+#     negotiate two-way audio)
+#   enabled: false keeps the config but stops the camera
+#   extra: merged into the camera block (zones, masks, objects, review ...).
+#     Maps merge with the chart's keys; lists replace them, so an
+#     extra.ffmpeg.inputs replaces the chart's restream inputs.
+cameras: {}
 
 service:
   type: ClusterIP

@@ -1,16 +1,43 @@
 apiVersion: v2
 name: smarty-home
-description: A Helm chart for a variety of home assistant tools 
+description: A Helm chart for a variety of home assistant tools
 type: application
-version: 0.0.1
-appVersion: "0.0.1"
+version: 0.1.0
+appVersion: "0.1.0"
+# In-tree subcharts have no repository: Helm loads them from charts/<name>/.
+# `helm dependency update` only fetches crowdsec (charts/crowdsec-*.tgz).
 dependencies:
   - name: homeassist
     version: "^0"
-    repository: "file://./charts/homeassist"
+    condition: homeassist.enabled
   - name: frigate
     version: "^0"
-    repository: "file://./charts/frigate"
+    condition: frigate.enabled
   - name: mosquitto
     version: "^0"
-    repository: "file://./charts/mosquitto"
+    condition: mosquitto.enabled
+  - name: matter
+    version: "^0"
+    condition: matter.enabled
+  - name: ntfy
+    version: "^0"
+    condition: ntfy.enabled
+  - name: homepage
+    version: "^0"
+    condition: homepage.enabled
+  - name: sso
+    version: "^0"
+    condition: sso.enabled
+  - name: adguard
+    version: "^0"
+    condition: adguard.enabled
+  - name: netalertx
+    version: "^0"
+    condition: netalertx.enabled
+  - name: cloudflared
+    version: "^0"
+    condition: cloudflared.enabled
+  - name: crowdsec
+    version: "0.24.3"
+    repository: "https://crowdsecurity.github.io/helm-charts"
+    condition: crowdsec.enabled

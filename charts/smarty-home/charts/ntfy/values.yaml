@@ -1,0 +1,38 @@
+image:
+  repository: binwiederhier/ntfy
+  tag: v2.38.3
+  pullPolicy: IfNotPresent
+
+# Public URL (also used once the Cloudflare Tunnel is up). No SSO in front:
+# the ntfy phone apps cannot complete a browser login, so ntfy relies on its
+# own accounts (deny-all by default) and tokens.
+route:
+  enabled: true
+  subdomain: ntfy
+  sso: false
+
+# Also listen on the node's LAN IP, e.g. http://192.168.1.10:2586 in the
+# Android app, before DNS/TLS for the hostname is set up. A hostPort bypasses
+# ufw; off by default (the app uses https://ntfy.<domain>).
+lan:
+  enabled: false
+  hostPort: 2586
+
+# iPhone only: relay a content-free "poll" ping through ntfy.sh so iOS
+# delivers instantly. Android works fully self-hosted; leave empty.
+upstreamBaseUrl: ""
+
+# Generated into the "ntfy-credentials" Secret:
+#   admin-password      log in from the phone app / web UI as "admin"
+#   token-<client>      publish-only token for each client below
+credentials:
+  secretName: ntfy-credentials
+  adminUser: admin
+  publisherUser: smarty
+  publishTopics: "home-*"
+  clients:
+    - homeassistant
+    - netalertx
+    - crowdsec
+
+resources: {}

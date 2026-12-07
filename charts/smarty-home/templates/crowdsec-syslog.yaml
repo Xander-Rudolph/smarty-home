@@ -1,0 +1,28 @@
+{{- if .Values.crowdsec.enabled }}
+# Router syslog into the CrowdSec agent (ASUS: Administration > System >
+# Remote Log Server = the node IP, UDP 514). Only UDP 514 is exposed on the
+# LAN; the agent's own Service stays in-cluster. ServiceLB's hostPort bypasses
+# ufw, so senders are limited here (crowdsecSyslog.sourceRanges), and no
+# NodePort is opened (ServiceLB forwards to the cluster IP).
+apiVersion: v1
+kind: Service
+metadata:
+  name: crowdsec-syslog
+  labels:
+    app.kubernetes.io/part-of: smarty-home
+spec:
+  type: LoadBalancer
+  allocateLoadBalancerNodePorts: false
+  {{- with .Values.crowdsecSyslog.sourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    k8s-app: {{ .Release.Name }}
+    type: agent
+  ports:
+    - name: syslog
+      port: 514
+      targetPort: 514
+      protocol: UDP
+{{- end }}

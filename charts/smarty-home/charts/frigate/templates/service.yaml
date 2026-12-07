@@ -11,5 +11,9 @@ spec:
       targetPort: {{ .Values.image.containerPort }}
       protocol: TCP
       name: http
+    - port: {{ .Values.image.authPort }}
+      targetPort: {{ .Values.image.authPort }}
+      protocol: TCP
+      name: http-auth
   selector:
     {{- include ".helm.selectorLabels" . | nindent 4 }}

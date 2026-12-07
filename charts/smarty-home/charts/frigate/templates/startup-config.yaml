@@ -1,20 +1,182 @@
+{{- /* Each camera merged with its cameraTypes defaults (paths, port). */ -}}
+{{- $cams := dict -}}
+{{- range $name, $c := .Values.cameras -}}
+{{- $base := dict -}}
+{{- if $c.type -}}
+{{- $base = deepCopy (required (printf "frigate.cameras.%s.type %q is not in frigate.cameraTypes" $name $c.type) (index $.Values.cameraTypes $c.type)) -}}
+{{- end -}}
+{{- $cam := mergeOverwrite $base (deepCopy $c) -}}
+{{- /* An unknown account would stop go2rtc (no env var for its URL). */ -}}
+{{- if and $cam.account (not (hasKey ($.Values.cameraAccounts.accounts | default dict) $cam.account)) -}}
+{{- fail (printf "frigate.cameras.%s.account %q is not in frigate.cameraAccounts.accounts" $name $cam.account) -}}
+{{- end -}}
+{{- $_ := set $cams $name $cam -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: "{{ include ".helm.fullname" . }}-startup"
 data:
+  # Copied to /config on first start (or every start with overwriteConfig).
   config.yml: |
+    mqtt:
+      enabled: true
+      host: {{ .Values.mqtt.host }}
+      user: {{ .Values.mqtt.user }}
+      password: "{FRIGATE_MQTT_PASSWORD}"
+    # Traefik terminates HTTPS, so port 8971 serves plain HTTP inside the
+    # cluster. Frigate's own login stays on (the first admin password is
+    # printed in the pod log on first start).
+    tls:
+      enabled: false
+    auth:
+      enabled: true
+    {{- if not (has .Values.cpuDetector (list "openvino" "cpu")) }}
+    {{- fail "frigate.cpuDetector must be openvino or cpu" }}
+    {{- end }}
+    {{- if not (has .Values.gpu.mode (list "none" "devicePlugin" "privileged")) }}
+    {{- fail "frigate.gpu.mode must be none, devicePlugin or privileged" }}
+    {{- end }}
+    {{- /* OpenVINO runs on the Intel GPU when there is one, else on the CPU
+           unless cpuDetector asks for Frigate's TFLite CPU detector. */}}
+    {{- $ovDevice := "" }}
+    {{- if ne .Values.gpu.mode "none" }}{{ $ovDevice = "GPU" }}
+    {{- else if eq .Values.cpuDetector "openvino" }}{{ $ovDevice = "CPU" }}
+    {{- end }}
+    {{- if .Values.detectors }}
+    detectors:
+      {{- toYaml .Values.detectors | nindent 6 }}
+    {{- else if $ovDevice }}
+    # OpenVINO object detection on the {{ $ovDevice }}.
+    detectors:
+      ov:
+        type: openvino
+        device: {{ $ovDevice }}
+    {{- else }}
+    # Frigate's TFLite CPU detector.
+    detectors:
+      cpu:
+        type: cpu
+    {{- end }}
+    {{- if .Values.model }}
+    model:
+      {{- toYaml .Values.model | nindent 6 }}
+    {{- else if and $ovDevice (not .Values.detectors) }}
+    # The SSDLite MobileNet v2 model bundled in the image for OpenVINO.
+    model:
+      width: 300
+      height: 300
+      input_tensor: nhwc
+      input_pixel_format: bgr
+      path: /openvino-model/ssdlite_mobilenet_v2.xml
+      labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+    {{- end }}
+    ffmpeg:
+      {{- if ne .Values.gpu.mode "none" }}
+      # Hardware video decoding on the iGPU.
+      hwaccel_args: {{ .Values.gpu.hwaccelArgs }}
+      {{- else }}
+      # Software decoding on the CPU, even if the machine has a GPU
+      # (Frigate's default "auto" would pick one up).
+      hwaccel_args: ""
+      {{- end }}
+    # Both are off by default in Frigate 0.18; cameras inherit these.
+    detect:
+      enabled: true
+      fps: 5
+    record:
+      enabled: true
+      # Days to keep all footage / footage with motion / review items.
+      continuous:
+        days: {{ .Values.retention.continuousDays }}
+      motion:
+        days: {{ .Values.retention.motionDays }}
+      alerts:
+        retain:
+          days: {{ .Values.retention.reviewDays }}
+      detections:
+        retain:
+          days: {{ .Values.retention.reviewDays }}
+    snapshots:
+      enabled: true
+      retain:
+        default: {{ .Values.retention.reviewDays }}
+    objects:
+      track:
+        {{- toYaml .Values.objects | nindent 8 }}
+    {{- if $cams }}
+    # Each camera is pulled once by go2rtc, which restreams it to Frigate's
+    # recorder/detector (and to the UI's live view).
+    go2rtc:
+      streams:
+        {{- range $name, $c := $cams }}
+        {{- $acct := upper ($c.account | default "") | replace "-" "_" }}
+        {{- $auth := ternary "" (printf "{FRIGATE_%s_USER}:{FRIGATE_%s_PASSWORD}@" $acct $acct) (empty $acct) }}
+        {{- $base := printf "rtsp://%s%s:%v" $auth (required (printf "frigate.cameras.%s.host" $name) $c.host) ($c.port | default 554) }}
+        {{- $paths := dict "" $c.mainPath }}
+        {{- if $c.subPath }}{{ $_ := set $paths "_sub" $c.subPath }}{{ end }}
+        {{- range $suffix, $path := $paths }}
+        {{ $name }}{{ $suffix }}:
+          {{- if eq ($c.pullWith | default "go2rtc") "ffmpeg" }}
+          - "ffmpeg:{{ $base }}{{ $path }}#video=copy#audio=copy"
+          {{- else }}
+          - "{{ $base }}{{ $path }}{{ $c.rtspOptions | default "#backchannel=0" }}"
+          {{- end }}
+        {{- end }}
+        {{- end }}
+    {{- end }}
+    {{- if not $cams }}
+    # No cameras yet: add them under frigate.cameras in the chart values, or
+    # with the camera wizard in Frigate's UI.
+    cameras: {}
+    {{- else }}
     cameras:
-      rtsp_cam:
+      {{- range $name, $c := $cams }}
+      {{- /* The chart's keys with extra merged over them, so each key is
+             written once (maps merge; lists such as ffmpeg.inputs are
+             replaced). */}}
+      {{- $restream := printf "rtsp://127.0.0.1:8554/%s" $name }}
+      {{- $roles := list "record" }}
+      {{- if not $c.subPath }}{{ $roles = append $roles "detect" }}{{ end }}
+      {{- $inputs := list (dict "path" $restream "input_args" "preset-rtsp-restream" "roles" $roles) }}
+      {{- if $c.subPath }}
+      {{- $inputs = append $inputs (dict "path" (printf "%s_sub" $restream) "input_args" "preset-rtsp-restream" "roles" (list "detect")) }}
+      {{- end }}
+      {{- $cam := dict "enabled" (ne $c.enabled false) "ffmpeg" (dict "inputs" $inputs) }}
+      {{- with $c.detect }}{{ $_ := set $cam "detect" (deepCopy .) }}{{ end }}
+      {{- if $c.subPath }}
+      {{- $_ := set $cam "live" (dict "streams" (dict "Sub" (printf "%s_sub" $name) "Main" $name)) }}
+      {{- end }}
+      {{- $cam = mergeOverwrite $cam (deepCopy ($c.extra | default dict)) }}
+      {{ $name }}:
+        enabled: {{ $cam.enabled }}
         ffmpeg:
-          output_args:
-            record: preset-record-generic-audio-copy
-          inputs:
-            - path: rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4 # <--- the name here must match the name of the camera in restream
-              input_args: preset-rtsp-restream
-              roles:
-                - record
-            - path: rtsp://wowzaec2demo.streamlock.net/vod/mp4:BigBuckBunny_115k.mp4 # <--- the name here must match the name of the camera_sub in restream
-              input_args: preset-rtsp-restream
-              roles:
-                - detect
+          {{- toYaml $cam.ffmpeg | nindent 10 }}
+        {{- with $cam.detect }}
+        detect:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with $cam.live }}
+        {{- if $c.subPath }}
+        # Live view: the sub stream first (dashboards), the main one on demand.
+        {{- end }}
+        live:
+          {{- with .streams }}
+          {{- $streams := . }}
+          streams:
+            {{- /* In this order: the UI opens the first stream. */}}
+            {{- range $k := concat (list "Sub" "Main") (without (keys $streams | sortAlpha) "Sub" "Main") }}
+            {{- with index $streams $k }}
+            {{ $k | toYaml }}: {{ . | toYaml }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
+          {{- with omit . "streams" }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
+        {{- end }}
+        {{- with omit $cam "enabled" "ffmpeg" "detect" "live" }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+    {{- end }}

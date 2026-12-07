@@ -1,0 +1,93 @@
+{{- if .Values.k3s.manageTraefik }}
+# Overrides values of the Traefik that k3s installs (k3s merges this into its
+# packaged Helm chart, traefik 42.x).
+#
+# - Access logs feed CrowdSec (key accessLog; this chart ignores logs.access).
+# - Traefik takes the node's ports 80/443 itself (hostPort) instead of going
+#   through ServiceLB: ServiceLB masquerades every client to a pod IP, so all
+#   LAN clients would look like the trusted pod network and could set their
+#   own X-Forwarded-For. With hostPort, LAN clients keep their real address and
+#   only pods (cloudflared) are trusted for forwarded headers.
+# - No hostIP: this chart also uses it as Traefik's listen address, which
+#   doesn't exist inside the pod. Nothing else on the node may use 80/443.
+# - A hostPort pod can't surge during a rollout, so updates replace in place.
+# - Plain HTTP redirects to HTTPS.
+# - With k3s.letsencrypt: a Let's Encrypt wildcard certificate as the default
+#   certificate (DNS-01 through Cloudflare, stored in a small volume).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    accessLog:
+      enabled: true
+    service:
+      spec:
+        type: ClusterIP
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 1
+        maxSurge: 0
+    ports:
+      web:
+        hostPort: 80
+        forwardedHeaders:
+          trustedIPs:
+            - {{ .Values.global.podCIDR }}
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+      websecure:
+        hostPort: 443
+        forwardedHeaders:
+          trustedIPs:
+            - {{ .Values.global.podCIDR }}
+    {{- with .Values.k3s.letsencrypt }}
+    {{- if .enabled }}
+    env:
+      - name: CF_DNS_API_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: {{ .tokenSecret }}
+            key: token
+            optional: true
+    persistence:
+      enabled: true
+      size: 128Mi
+    # Traefik creates /data/acme.json (mode 0600) itself. No init container,
+    # so a Traefik restart never depends on pulling an extra image.
+    podSecurityContext:
+      fsGroup: 65532
+      fsGroupChangePolicy: OnRootMismatch
+    certificatesResolvers:
+      letsencrypt:
+        acme:
+          storage: /data/acme.json
+          {{- with .email }}
+          email: {{ . | quote }}
+          {{- end }}
+          {{- if .staging }}
+          caServer: https://acme-staging-v02.api.letsencrypt.org/directory
+          {{- end }}
+          dnsChallenge:
+            provider: cloudflare
+            # Check propagation against public resolvers, not the LAN's
+            # split-horizon DNS.
+            resolvers:
+              - 1.1.1.1:53
+              - 1.0.0.1:53
+    tlsStore:
+      default:
+        defaultGeneratedCert:
+          resolver: letsencrypt
+          domain:
+            main: {{ printf "*.%s" $.Values.global.domain | quote }}
+    {{- end }}
+    {{- end }}
+{{- end }}

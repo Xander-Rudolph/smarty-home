@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  # hostPorts (53, 3000) allow one pod at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "smarty.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "smarty.selectorLabels" . | nindent 8 }}
+    spec:
+      initContainers:
+        - name: seed-config
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "[ -f /conf/AdGuardHome.yaml ] || cp /seed/AdGuardHome.yaml /conf/AdGuardHome.yaml"]
+          volumeMounts:
+            - name: data
+              mountPath: /conf
+              subPath: conf
+            - name: seed
+              mountPath: /seed
+              readOnly: true
+      containers:
+        - name: adguard
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: TZ
+              value: {{ .Values.global.timezone | quote }}
+          ports:
+            - name: dns-udp
+              containerPort: 53
+              protocol: UDP
+              hostPort: {{ .Values.dns.hostPort }}
+              {{- $ip := .Values.dns.hostIP | default .Values.global.lanIP | toString }}
+              {{- if regexMatch "^[0-9]+([.][0-9]+){3}$" $ip }}
+              hostIP: {{ $ip }}
+              {{- end }}
+            - name: dns-tcp
+              containerPort: 53
+              protocol: TCP
+              hostPort: {{ .Values.dns.hostPort }}
+              {{- $ip := .Values.dns.hostIP | default .Values.global.lanIP | toString }}
+              {{- if regexMatch "^[0-9]+([.][0-9]+){3}$" $ip }}
+              hostIP: {{ $ip }}
+              {{- end }}
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+              {{- if .Values.webHostPort }}
+              hostPort: {{ .Values.webHostPort }}
+              {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: dns-tcp
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/adguardhome/conf
+              subPath: conf
+            - name: data
+              mountPath: /opt/adguardhome/work
+              subPath: work
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-{{ include "smarty.fullname" . }}-pvc
+        - name: seed
+          secret:
+            secretName: {{ .Values.credentials.secretName }}
+            items:
+              - key: AdGuardHome.yaml
+                path: AdGuardHome.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+  selector:
+    {{- include "smarty.selectorLabels" . | nindent 4 }}
+---
+{{ include "smarty.storage" . }}
+---
+{{ include "smarty.route" (dict "ctx" . "port" 3000) }}

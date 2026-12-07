@@ -1,0 +1,4 @@
+# Keep per-house files out of packaged charts (helm package): values.local.yaml
+# holds this house's domain, addresses and cameras. *.tgz stays in: CrowdSec
+# loads from charts/crowdsec-*.tgz.
+*.local.*

@@ -1,0 +1,131 @@
+# Landing page at https://<route.subdomain>.<global.domain>, behind SSO.
+image:
+  repository: ghcr.io/gethomepage/homepage
+  tag: v2.9.1
+  pullPolicy: IfNotPresent
+
+route:
+  enabled: true
+  subdomain: home
+  sso: true
+
+title: Smarty Home
+theme: dark
+color: slate
+
+# Apps shown on the page, by group. Each entry (path, monitor and podSelector
+# are templated, e.g. {{ .Release.Name }}):
+#   name, icon (dashboard-icons name or mdi-/si-/sh- icon), description
+#   subdomain  -> link https://<subdomain>.<global.domain><path>
+#   path       optional path after the host
+#   monitor    in-cluster URL whose HTTP status shows the up/down dot
+#   app        pod status and CPU/memory of the pods labelled
+#              app.kubernetes.io/name=<app> in the release namespace
+#   podSelector  other label selector for those pods (app still required)
+#   widget     optional Homepage widget (see templates/config.yaml for the
+#              chart-provided credentials)
+groups:
+  - name: Home
+    apps:
+      - name: Home Assistant
+        icon: home-assistant.png
+        description: Automations, devices, dashboards
+        subdomain: assistant
+        monitor: http://homeassist:8123/manifest.json
+        app: homeassist
+        widget: homeassistant
+      - name: Frigate
+        icon: frigate.png
+        description: Cameras and object detection
+        subdomain: nvr
+        monitor: http://frigate:5000/api/version
+        app: frigate
+        widget: frigate
+      - name: Matter
+        icon: matter.png
+        description: Matter controller (pairing, devices)
+        subdomain: matter
+        # The dashboard asks once (per browser) for its server's WebSocket;
+        # this pre-fills the prompt with the address through Traefik.
+        path: "/?url=wss://matter.{{ .Values.global.domain }}/ws"
+        monitor: http://matter:5580/
+        app: matter
+  - name: Network
+    apps:
+      - name: AdGuard Home
+        icon: adguard-home.png
+        description: DNS, ad and telemetry blocking
+        subdomain: adguard
+        monitor: http://adguard:3000/login.html
+        app: adguard
+        widget: adguard
+      - name: NetAlertX
+        icon: netalertx.png
+        description: Devices on the LAN, new-device alerts
+        subdomain: netalertx
+        monitor: http://netalertx:20211/index.php
+        app: netalertx
+        widget: netalertx
+      - name: CrowdSec
+        icon: crowdsec.png
+        description: Intrusion detection (router log, Traefik, HA)
+        # The CrowdSec chart names its LAPI Service and labels after the release.
+        monitor: "http://{{ .Release.Name }}-service:8080/health"
+        app: crowdsec
+        podSelector: "k8s-app={{ .Release.Name }}"
+  - name: Accounts and alerts
+    apps:
+      - name: My account
+        icon: keycloak.png
+        description: Password and two-factor (Keycloak)
+        subdomain: auth
+        path: "/realms/{{ .Values.global.sso.realm }}/account"
+        monitor: "http://keycloak:8080/realms/{{ .Values.global.sso.realm }}"
+        app: sso
+      - name: Keycloak admin
+        icon: keycloak.png
+        description: Users and SSO settings
+        subdomain: auth
+        path: "/admin/master/console/#/{{ .Values.global.sso.realm }}"
+      - name: ntfy
+        icon: ntfy.png
+        description: Push notifications
+        subdomain: ntfy
+        monitor: http://ntfy:80/v1/health
+        app: ntfy
+
+# Extra link groups (bookmarks.yaml format), e.g. devices outside the cluster:
+#   - Devices:
+#       - Router:
+#           - href: http://192.168.1.1
+#             icon: router.png
+bookmarks: []
+
+# Home Assistant widget: needs a long-lived access token (HA > your profile >
+# Security > Long-lived access tokens) stored in this Secret, key "token":
+#   kubectl -n <ns> create secret generic homepage-homeassistant --from-literal=token=...
+# then helm upgrade; the widget appears once the Secret exists.
+homeassistantTokenSecret: homepage-homeassistant
+
+# Credentials the widgets read from the apps' own Secrets.
+adguard:
+  url: http://adguard:3000
+  username: admin
+  secretName: adguard-credentials
+  passwordKey: admin-password
+netalertx:
+  # Widget version 2 talks to NetAlertX's backend (GraphQL) port: keep the
+  # port equal to netalertx.graphqlPort.
+  url: http://netalertx:20212
+  secretName: netalertx-credentials
+  tokenKey: api-token
+frigate:
+  url: http://frigate:5000
+
+resources: {}
+
+global:
+  sso:
+    # Keycloak realm of the account and admin links; the sso chart's realm.
+    # Set it once as global.sso.realm in the parent chart.
+    realm: smarty-home

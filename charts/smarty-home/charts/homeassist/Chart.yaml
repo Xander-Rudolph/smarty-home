@@ -2,5 +2,5 @@ apiVersion: v2
 name: homeassist
 description: A Helm chart for deploying homeassistant
 type: application
-version: 0.0.1
+version: 0.1.0
 appVersion: "0.0.1"

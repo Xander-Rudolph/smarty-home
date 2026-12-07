@@ -1,0 +1,71 @@
+image:
+  repository: ghcr.io/netalertx/netalertx
+  tag: "26.11.1"
+  pullPolicy: IfNotPresent
+
+# UI on the node's network: http://<node-ip>:20211 (ARP scanning needs the
+# host network anyway).
+port: 20211
+# API/GraphQL backend (the UI reaches it through its own port). When changing
+# it, change homepage.netalertx.url (parent chart) to match.
+graphqlPort: 20212
+
+route:
+  enabled: true
+  subdomain: netalertx
+  sso: true
+
+# Required: replace the placeholder with the LAN and the node's network
+# interface, e.g. "192.168.1.0/24 --interface=enp3s0" (one entry per LAN).
+# Both discovery plugins use it: NMAPDEV scans the CIDR (--interface becomes
+# nmap's -e) and IPNEIGH reads the listed interfaces' neighbour tables. With
+# the placeholder left in, device discovery finds nothing.
+scanSubnets:
+  - YOUR_LAN_CIDR --interface=YOUR_NODE_INTERFACE
+
+# Plugins NetAlertX loads. The chart writes this list into app.conf at every
+# start, so add plugins here (e.g. ASUSWRT for the router's device list), not
+# under Settings > Core. NTFY pushes new-device alerts and MQTT publishes
+# devices to Home Assistant.
+#
+# Device discovery uses NMAPDEV (nmap ARP ping sweep of scanSubnets) and
+# IPNEIGH (the node's own neighbour table), and the chart schedules both.
+# The image's default, ARPSCAN, is left out, and the chart sets its RUN to
+# disabled (NetAlertX runs any plugin whose RUN isn't disabled, listed or
+# not): arp-scan puts the node's NIC into promiscuous mode on every run
+# (every 5 minutes) and has no option not to.
+# nmap only does that when spoofing its source address, which -sn -PR doesn't.
+loadedPlugins: [NMAPDEV, IPNEIGH, AVAHISCAN, CSVBCKP, DBCLNP, DIGSCAN, INTRNT, MAINT, NEWDEV, NBTSCAN, NSLOOKUP, NTFPRCS, SETPWD, SMTP, SYNC, VNDRPDT, WORKFLOWS, UI, NTFY, MQTT]
+
+# How often the device scanners run (cron).
+scanSchedule: "*/5 * * * *"
+
+# The UI asks for this generated password (Secret key ui-password).
+ui:
+  secretName: netalertx-credentials
+
+# NetAlertX log level (none, minimal, verbose, debug, trace), written into
+# app.conf at every start. It doesn't hide secrets: the startup log always
+# shows every APP_CONF_OVERRIDE value, whatever the level, so the chart writes
+# the secrets (MQTT password, ntfy token, API token, UI password hash) into
+# app.conf instead. debug also logs plugin parameters resolved from settings.
+logLevel: minimal
+
+# Publisher settings applied through APP_CONF_OVERRIDE.
+ntfy:
+  url: http://ntfy
+  topic: home-security
+  secretName: ntfy-credentials
+  tokenKey: token-netalertx
+mqtt:
+  broker: mosquitto
+  user: netalertx
+  secretName: mqtt-credentials
+  # When devices are published: after every scan keeps Home Assistant's
+  # presence current.
+  run: always_after_scan
+
+resources: {}
+
+# 0 pauses NetAlertX (scans stop; its data is kept).
+replicas: 1

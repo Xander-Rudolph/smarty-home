@@ -1,15 +1,53 @@
 image:
   repository: ghcr.io/home-assistant/home-assistant
-  tag: "stable"
-  pullPolicy: Always
+  # Pinned; upgrade by changing the tag (HA releases monthly, 2026.12.x).
+  tag: "2026.12.0"
+  pullPolicy: IfNotPresent
   containerPort: 8123
   hostname: homeassist
   # env:
   #   - name: TZ
   #     value: UTC
 
-config:
-  UrlBase: assistant
+# Run on the node's network. Needed for device discovery (zeroconf/SSDP: IPP
+# printers, smart TVs, media players, Cast), for Matter (the Matter Server is reached at
+# ws://localhost:5580/ws) and for the phone app on the LAN at
+# http://<node-ip>:8123 without going through SSO.
+hostNetwork: true
+
+# Bluetooth through the host's BlueZ: mounts the host's D-Bus socket
+# (/run/dbus) and adds NET_ADMIN/NET_RAW. Off by default because a root
+# container on the host's system bus can control the host (systemd), which
+# undoes the pod's isolation. Without it, Home Assistant still finds the
+# host's adapters but can't scan: ignore or delete the Bluetooth entries in
+# Settings > Devices & services.
+bluetooth: false
+
+route:
+  enabled: true
+  subdomain: assistant
+  sso: true
+
+# Optional home location for the Sun integration. Leave empty to set it in
+# onboarding. Setting any key here (the chart then adds time_zone) makes all of
+# Settings > System > General read-only: name, location, time zone, units.
+location: {}
+  # name: Home
+  # latitude: 0.0
+  # longitude: 0.0
+  # elevation: 0
+  # unit_system: us_customary
+
+# Chart-managed packages, mounted read-only at /config/packages/smarty.
+packages:
+  nightMode: true        # Sun-driven night mode + open-door/unlocked-lock alerts
+  frigateAlerts: true    # Frigate review alerts at night (needs the MQTT integration)
+
+# Where the packages publish phone notifications (the chart's ntfy server).
+ntfy:
+  url: http://ntfy/home-alerts
+  secretName: ntfy-credentials
+  tokenKey: token-homeassistant
 
 service:
   type: ClusterIP

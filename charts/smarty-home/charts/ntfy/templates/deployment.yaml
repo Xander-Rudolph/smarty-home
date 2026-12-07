@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "smarty.fullname" . }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  # SQLite databases and the hostPort allow one pod at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "smarty.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/credentials: {{ .Values.credentials | toJson | sha256sum }}
+      labels:
+        {{- include "smarty.selectorLabels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: ntfy
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            - name: TZ
+              value: {{ .Values.global.timezone | quote }}
+            {{- range $env, $key := dict "NTFY_AUTH_USERS" "auth-users" "NTFY_AUTH_ACCESS" "auth-access" "NTFY_AUTH_TOKENS" "auth-tokens" }}
+            - name: {{ $env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.credentials.secretName }}
+                  key: {{ $key }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+              {{- if .Values.lan.enabled }}
+              hostPort: {{ .Values.lan.hostPort }}
+              {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /v1/health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /v1/health
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/ntfy/server.yml
+              subPath: server.yml
+              readOnly: true
+            - name: data
+              mountPath: /var/cache/ntfy
+              subPath: cache
+            - name: data
+              mountPath: /var/lib/ntfy
+              subPath: lib
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "smarty.fullname" . }}-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-{{ include "smarty.fullname" . }}-pvc

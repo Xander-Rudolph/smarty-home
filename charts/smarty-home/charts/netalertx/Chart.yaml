@@ -1,0 +1,6 @@
+apiVersion: v2
+name: netalertx
+description: NetAlertX network presence and new-device detection
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

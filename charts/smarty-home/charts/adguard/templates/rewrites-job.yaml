@@ -1,0 +1,89 @@
+{{- if and .Values.localHostnames (regexMatch "^[0-9]+([.][0-9]+){3}$" (toString .Values.global.lanIP)) }}
+{{- $hosts := list -}}
+{{- range .Values.localHostnames }}{{ $hosts = append $hosts (printf "%s.%s" . $.Values.global.domain) }}{{ end -}}
+# Adds each app hostname to AdGuard's DNS rewrites (answer: global.lanIP) after
+# every install/upgrade, through AdGuard's API. AdGuardHome.yaml is only seeded
+# once, so this is how new app hostnames reach a running AdGuard. Existing
+# entries, including ones added in the UI, are left alone.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "smarty.fullname" . }}-sync-rewrites
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    # The finished Job stays until the next install/upgrade replaces it, so
+    # its log can still be read.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 330
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+      containers:
+        - name: sync
+          # AdGuard's own image (Alpine) has the wget/awk/base64 this needs.
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: ADMIN_USER
+              value: {{ .Values.credentials.adminUser | quote }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.secretName }}
+                  key: admin-password
+            - name: WEB
+              value: http://{{ include "smarty.fullname" . }}:3000
+            - name: ANSWER
+              value: {{ .Values.global.lanIP | quote }}
+            - name: HOSTS
+              value: {{ join " " $hosts | quote }}
+          # Never fails the release: DNS rewrites are a convenience, so every
+          # problem is logged and the job exits 0. Read it with
+          # kubectl logs job/{{ include "smarty.fullname" . }}-sync-rewrites.
+          command:
+            - sh
+            - -c
+            - |
+              set -u
+              auth="Authorization: Basic $(printf '%s:%s' "$ADMIN_USER" "$ADMIN_PASSWORD" | base64 | tr -d '\n')"
+              # 1. Wait for the web server (login.html needs no login).
+              i=0
+              until wget -q -O /dev/null "$WEB/login.html"; do
+                i=$((i+1))
+                if [ "$i" -ge 50 ]; then echo "WARNING: AdGuard did not come up; rewrites not synced"; exit 0; fi
+                sleep 5
+              done
+              # 2. Check the login separately, so a wrong password says so.
+              code=$(wget -S -q -O /dev/null --header "$auth" "$WEB/control/status" 2>&1 | awk '/^ *HTTP\//{c=$2} END{print c}')
+              if [ "$code" != "200" ]; then
+                echo "WARNING: AdGuard API answered HTTP ${code:-none} for user $ADMIN_USER (check Secret {{ .Values.credentials.secretName }}); rewrites not synced"
+                exit 0
+              fi
+              # 3. Add the missing hostnames; existing entries stay as they are.
+              list=$(wget -q -O - --header "$auth" "$WEB/control/rewrite/list") || { echo "WARNING: could not read the rewrite list"; exit 0; }
+              for host in $HOSTS; do
+                case "$list" in
+                  *"\"domain\":\"$host\""*) echo "present: $host" ;;
+                  *)
+                    if wget -q -O /dev/null --header "$auth" --header "Content-Type: application/json" \
+                        --post-data "{\"domain\":\"$host\",\"answer\":\"$ANSWER\",\"enabled\":true}" "$WEB/control/rewrite/add"; then
+                      echo "added: $host -> $ANSWER"
+                    else
+                      echo "WARNING: could not add $host"
+                    fi ;;
+                esac
+              done
+              exit 0
+{{- end }}

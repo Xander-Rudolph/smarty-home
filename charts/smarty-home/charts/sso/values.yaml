@@ -1,0 +1,54 @@
+# Single sign-on for every route with route.sso: true.
+#   Traefik -> ForwardAuth (oauth2-proxy) -> Keycloak login -> app
+# Keycloak and oauth2-proxy share one hostname: auth.<domain>, with
+# /oauth2/* going to oauth2-proxy and everything else to Keycloak.
+
+global:
+  sso:
+    # Keycloak realm. A global, so Homepage's account and admin links follow
+    # it; set it as global.sso.realm in the parent chart.
+    realm: smarty-home
+
+route:
+  subdomain: auth
+
+keycloak:
+  image:
+    repository: quay.io/keycloak/keycloak
+    tag: "26.8.2"
+    pullPolicy: IfNotPresent
+  adminUser: admin
+  # Keycloak sizes its heap from the memory limit, so keep one set.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 768Mi
+    limits:
+      memory: 1536Mi
+
+postgres:
+  image:
+    repository: postgres
+    # Keycloak 26.8 supports Postgres 14-18 (postgres:latest is 19).
+    tag: "18.7"
+    pullPolicy: IfNotPresent
+
+oauth2proxy:
+  image:
+    repository: quay.io/oauth2-proxy/oauth2-proxy
+    tag: v7.15.6
+    pullPolicy: IfNotPresent
+  # Restrict to Keycloak groups, e.g. ["/household"]. Empty: any realm user.
+  allowedGroups: []
+
+# Created in the realm on first start. The generated password (Secret
+# sso-credentials, key initial-user-password) must be changed at first login.
+initialUser:
+  username: homeowner
+  email: ""          # default: <username>@<global.domain>
+  firstName: Home
+  lastName: Owner
+  requireTotp: true  # enroll an authenticator app at first login
+
+credentials:
+  secretName: sso-credentials

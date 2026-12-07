@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "smarty.fullname" . }}-config
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+data:
+  server.yml: |
+    base-url: "https://{{ include "smarty.host" . }}"
+    listen-http: ":80"
+    cache-file: "/var/cache/ntfy/cache.db"
+    attachment-cache-dir: "/var/cache/ntfy/attachments"
+    auth-file: "/var/lib/ntfy/user.db"
+    auth-default-access: "deny-all"
+    behind-proxy: true
+    # Visitor IP (for rate limits): the right-most X-Forwarded-For entry
+    # outside these, so Traefik and cloudflared in the pod network are skipped.
+    proxy-trusted-hosts: {{ .Values.global.podCIDR | quote }}
+    {{- with .Values.upstreamBaseUrl }}
+    upstream-base-url: {{ . | quote }}
+    {{- end }}

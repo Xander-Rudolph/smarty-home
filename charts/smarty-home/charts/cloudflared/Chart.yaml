@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cloudflared
+description: Cloudflare Tunnel connector (outbound-only remote access)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,46 @@
+# Cloudflare Tunnel connector: outbound-only, no public IP or port forward.
+# Every <app>.<global.domain> is sent to Traefik, which applies the same
+# host routes and Keycloak SSO as on the LAN.
+#
+# Setup (locally-managed tunnel, ingress rules below):
+#   cloudflared tunnel login
+#   cloudflared tunnel create smarty-home
+#   cloudflared tunnel route dns smarty-home "*.<domain>"
+#   kubectl -n smarty-home create secret generic cloudflared-token \
+#     --from-literal=token="$(cloudflared tunnel token smarty-home)"
+image:
+  repository: cloudflare/cloudflared
+  tag: "2026.12.0"
+  pullPolicy: IfNotPresent
+
+replicas: 2
+
+tokenSecret:
+  name: cloudflared-token
+  key: token
+
+# Where the wildcard rule sends traffic: k3s's bundled Traefik (HTTPS
+# entrypoint, self-signed default certificate).
+origin:
+  service: https://traefik.kube-system.svc.cluster.local:443
+  noTLSVerify: true
+
+# Paths the tunnel answers with 404 (first rules), here Keycloak's admin
+# console and admin API under /admin on the SSO host. This can be bypassed:
+# cloudflared matches the raw path and Traefik cleans it afterwards, so e.g.
+# //admin or /./admin still reach Keycloak. Don't rely on it to keep /admin
+# LAN-only; only the Keycloak admin login protects it.
+lanOnlyPaths:
+  - host: auth
+    path: ^/admin
+
+# Extra rules placed before the wildcard, e.g. a NAS service outside the
+# cluster. Video streaming (Jellyfin/Plex) through a public tunnel hostname
+# breaks Cloudflare's terms on Free/Pro/Business plans.
+extraIngress: []
+  # - hostname: nas.example.com
+  #   service: https://192.168.1.20:5001
+  #   originRequest:
+  #     noTLSVerify: true
+
+resources: {}

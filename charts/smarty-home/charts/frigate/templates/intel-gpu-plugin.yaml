@@ -1,0 +1,83 @@
+{{- if and (eq .Values.gpu.mode "devicePlugin") .Values.gpu.devicePlugin.install }}
+# Intel GPU device plugin, as in intel-device-plugins-for-kubernetes
+# deployments/gpu_plugin/base (v0.37.3). It advertises each Intel GPU as
+# gpu.intel.com/i915 (or /xe) and injects only that GPU's /dev/dri nodes into
+# the pod that requests it. On nodes without an Intel GPU it registers nothing.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: intel-gpu-plugin
+  labels:
+    app: intel-gpu-plugin
+    app.kubernetes.io/part-of: smarty-home
+spec:
+  selector:
+    matchLabels:
+      app: intel-gpu-plugin
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: intel-gpu-plugin
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: intel-gpu-plugin
+        env:
+          - name: NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: spec.nodeName
+          - name: HOST_IP
+            valueFrom:
+              fieldRef:
+                fieldPath: status.hostIP
+        image: {{ .Values.gpu.devicePlugin.image }}
+        imagePullPolicy: IfNotPresent
+        args:
+          - -prefix=/host
+        securityContext:
+          seLinuxOptions:
+            type: "container_device_plugin_t"
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            memory: "45Mi"
+            cpu: 40m
+          limits:
+            memory: "115Mi"
+            cpu: 100m
+        volumeMounts:
+        - name: devfs
+          mountPath: /host/dev
+          readOnly: true
+          recursiveReadOnly: IfPossible
+        - name: kubeletsockets
+          mountPath: /var/lib/kubelet/device-plugins
+        - name: cdipath
+          mountPath: /var/run/cdi
+      volumes:
+      - name: devfs
+        hostPath:
+          path: /dev
+          type: Directory
+      - name: kubeletsockets
+        hostPath:
+          path: /var/lib/kubelet/device-plugins
+      - name: cdipath
+        hostPath:
+          path: /var/run/cdi
+          type: DirectoryOrCreate
+      nodeSelector:
+        kubernetes.io/arch: amd64
+{{- end }}

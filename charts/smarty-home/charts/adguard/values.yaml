@@ -1,0 +1,91 @@
+image:
+  repository: adguard/adguardhome
+  tag: v1.0.1
+  pullPolicy: IfNotPresent
+
+route:
+  enabled: true
+  subdomain: adguard
+  sso: true
+
+# DNS is served on the node's LAN IP (hostPort keeps the client's real IP,
+# so the query log shows each device). Point the router's DHCP "DNS server"
+# at the node to make every device use it.
+dns:
+  hostPort: 53
+  # Address the DNS hostPort binds to; empty means global.lanIP. Without one,
+  # the hostPort rule also catches DNS sent to the node's loopback addresses,
+  # including systemd-resolved's 127.0.0.53 stub, so the node (and k3s image
+  # pulls) lose DNS whenever AdGuard isn't running, including its own pull.
+  hostIP: ""
+  # Queries per second per client subnet (/24) before AdGuard drops them;
+  # 0 is unlimited. AdGuard's default of 20 would make the whole LAN share
+  # 20 qps, which a home network exceeds in bursts. Seeded on first start
+  # (see upstreams).
+  ratelimit: 0
+
+# Direct web UI on http://<node-ip>:<port>, e.g. 3000, before the
+# adguard.<domain> hostname resolves. A hostPort bypasses ufw. 0 = off.
+webHostPort: 0
+
+# Seed-only settings (these four, dns.ratelimit, filters and
+# credentials.adminUser): they go into conf/AdGuardHome.yaml only when that
+# file doesn't exist yet, and AdGuard owns the file afterwards, so a helm
+# upgrade doesn't change them. Change them in the AdGuard UI (Settings > DNS
+# settings), or delete conf/AdGuardHome.yaml on the data volume to re-seed it
+# from these values, which discards everything set in the UI.
+upstreams:
+  - https://cloudflare-dns.com/dns-query
+  - https://dns.quad9.net/dns-query
+bootstrap:
+  - 1.1.1.1
+  - 9.9.9.9
+# Resolver that knows DHCP hostnames (the router), so the query log shows
+# device names instead of IPs.
+privateResolvers: []
+# DNS domains the privateResolvers answer for (the router's DHCP domain, e.g.
+# local.example.com), so LAN device names resolve through AdGuard too.
+localDomains: []
+
+# Split-horizon DNS: <subdomain>.<global.domain> resolves to global.lanIP on
+# the LAN, so app traffic stays local (and keeps working without the tunnel).
+# A job after every install/upgrade adds missing entries to AdGuard's DNS
+# rewrites (Filters > DNS rewrites); entries you add there yourself are kept.
+localHostnames:
+  - home
+  - assistant
+  - nvr
+  - auth
+  - ntfy
+  - adguard
+  - netalertx
+  - matter
+
+# Blocklists seeded on first start (later edits are made in the AdGuard UI).
+# The native-tracker lists block telemetry/ads but leave firmware update
+# hosts (e.g. LG's snu.lge.com) alone, so smart TVs keep getting security
+# patches.
+filters:
+  - name: AdGuard DNS filter
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt
+  - name: HaGeZi native tracker - LG webOS
+    url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.lgwebos.txt
+  - name: HaGeZi native tracker - Amazon (Echo, Fire TV)
+    url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.amazon.txt
+  - name: HaGeZi native tracker - Samsung
+    url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.samsung.txt
+  - name: HaGeZi native tracker - Roku
+    url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.roku.txt
+  - name: Perflyst SmartTV
+    url: https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV-AGH.txt
+
+# The admin password is generated into the Secret, which uninstall keeps, so
+# a reinstall still matches the password hash seeded in AdGuardHome.yaml.
+credentials:
+  secretName: adguard-credentials
+  # Seeded on first start. The rewrites job logs in with this name, so
+  # changing it later makes it fail with HTTP 401. The Homepage widget uses
+  # homepage.adguard.username: keep the two equal.
+  adminUser: admin
+
+resources: {}

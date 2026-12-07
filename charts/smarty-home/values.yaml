@@ -7,8 +7,38 @@ debug:
 # Global config #
 #################
 global:
+  # Every app is published at <subdomain>.<domain> (home, assistant, nvr,
+  # auth, ntfy, adguard, netalertx, matter). On the LAN AdGuard answers these names with lanIP;
+  # remotely the Cloudflare Tunnel serves the same names.
+  domain: YOUR_DOMAIN
+  # LAN IP of the k3s node (host-networked apps and hostPorts live here)
+  lanIP: YOUR_NODE_IP
+  # Cluster pod network, trusted for X-Forwarded-* headers (k3s default)
+  podCIDR: 10.42.0.0/16
+
   # this determines if routes will be creates for the child services
   enableTraefikRoutes: true
+  traefik:
+    # traefik.io/v1alpha1 needs Traefik >= 2.10 (k3s ships v3);
+    # use traefik.containo.us/v1alpha1 for older Traefik v2.
+    apiVersion: traefik.io/v1alpha1
+    entryPoints:
+      - websecure
+    # Serve routes over TLS (Traefik's default certificate unless configured).
+    tls: true
+  sso:
+    # Put the Keycloak/oauth2-proxy login in front of routes with sso: true.
+    # The login comes from the sso app below: turning that off (sso.enabled)
+    # needs this off too, or the chart refuses to render.
+    enabled: true
+    middleware: sso-forward-auth
+    # Keycloak realm (sso chart); Homepage's account/admin links follow it.
+    # Set it before the first install: Keycloak imports the realm only once.
+    realm: smarty-home
+
+  # Where app config lives: "nfs" (configPath on the NFS server) or
+  # "hostPath" (hostPath directory on the node).
+  storageMode: nfs
   # This section is needed to use NFS for storage
   nfs:
     server: YOUR_NFS_SERVER
@@ -16,35 +46,241 @@ global:
   configPath: YOUR_CONFIG_PATH
   # local storage path such as /srv/k8s-data
   hostPath: "YOUR_LOCAL_STORAGE" # use this path localized storage
-  configCapacity: 10Gi # each service will be allocated the same capacity. Divide the total config capacity by the number of services that will be deployed
+  # Size of each app's config volume (every app gets this much; NFS and
+  # hostPath volumes don't enforce it).
+  configCapacity: 10Gi
   # media NFS path
   mediaPath: YOUR_MEDIA_PATH
   mediaCapacity: 15Ti # total capacity of your NFS media share (unless you want a buffer)
-  # linuxs common variables
+  # Time zone for every app.
   timezone: Etc/UTC
+  # PUID/PGID env vars (with TZ, in the <release>-configmap ConfigMap) for
+  # Home Assistant, Frigate and Mosquitto. The Home Assistant and Frigate
+  # images run as root and ignore them; Mosquitto sets its own (1883).
   PGID: 0
   PUID: 0
+
+# k3s only: configure k3s's bundled Traefik (HelmChartConfig in kube-system):
+# access logs for CrowdSec, the node's ports 80/443 (hostPort, which keeps
+# real client IPs), HTTP->HTTPS redirect, and X-Forwarded-* trusted only from
+# the pod network (cloudflared). Set it to true on k3s: without it, k3s's
+# stock Traefik sits behind ServiceLB, which hides LAN client addresses, and
+# CrowdSec gets no Traefik access logs. Off by default for other clusters.
+k3s:
+  manageTraefik: false
+  # Let's Encrypt wildcard certificate for *.<global.domain>, from Traefik's
+  # own ACME client with a Cloudflare DNS-01 challenge (nothing is exposed to
+  # the internet). It becomes Traefik's default certificate, so every route
+  # uses it. Needs a Cloudflare API token (Zone > DNS > Edit, this zone only):
+  #   kubectl -n kube-system create secret generic cloudflare-api-token --from-literal=token=<token>
+  #   kubectl -n kube-system rollout restart deploy/traefik
+  # Without the Secret, Traefik keeps serving its self-signed certificate.
+  letsencrypt:
+    enabled: false
+    tokenSecret: cloudflare-api-token
+    # Let's Encrypt's staging CA (untrusted certificates, generous limits) for
+    # trying the setup out.
+    staging: false
+    # Optional ACME account contact.
+    email: ""
 
 #######################################
 # Service config - NFS optional mount #
 #######################################
-frigate:
-  # Use hostPath for local storage
-  # hostPath: frigate
-  # Use configPath for NFS... permission issues with nfs creation though
-  configPath: frigate
-  fullnameOverride: frigate
-
 homeassist:
+  enabled: true
   # Use hostPath for local storage
   # hostPath: homeassist
   # Use configPath for NFS... permission issues with nfs creation though
   configPath: homeassist
   fullnameOverride: homeassist
 
+frigate:
+  enabled: true
+  configPath: frigate
+  fullnameOverride: frigate
+
 mosquitto:
-  # Use hostPath for local storage
-  # hostPath: mosquitto
-  # Use configPath for NFS... permission issues with nfs creation though
+  enabled: true
   configPath: mosquitto
   fullnameOverride: mosquitto
+
+matter:
+  enabled: true
+  configPath: matter
+  fullnameOverride: matter
+
+ntfy:
+  enabled: true
+  configPath: ntfy
+  fullnameOverride: ntfy
+
+# Landing page with every app: https://home.<domain> (behind SSO).
+homepage:
+  enabled: true
+  fullnameOverride: homepage
+
+# Keycloak + oauth2-proxy. To run without SSO, set both this and
+# global.sso.enabled to false.
+sso:
+  enabled: true
+  configPath: sso
+  fullnameOverride: sso
+
+adguard:
+  enabled: true
+  configPath: adguard
+  fullnameOverride: adguard
+
+netalertx:
+  enabled: true
+  configPath: netalertx
+  fullnameOverride: netalertx
+  # What NetAlertX scans: "<LAN CIDR> --interface=<node NIC>",
+  # e.g. "192.168.1.0/24 --interface=enp3s0".
+  scanSubnets:
+    - YOUR_LAN_CIDR --interface=YOUR_NODE_INTERFACE
+
+cloudflared:
+  # Needs the cloudflared-token Secret first (see charts/cloudflared/values.yaml)
+  enabled: false
+  fullnameOverride: cloudflared
+
+# Who may send syslog to CrowdSec on UDP 514 (CIDRs). Empty = anyone on the
+# LAN; set it to the router, e.g. [192.168.1.1/32].
+crowdsecSyslog:
+  sourceRanges: []
+
+##########################################################
+# CrowdSec (upstream chart crowdsecurity/crowdsec 0.24.3) #
+##########################################################
+# Detects brute force against Home Assistant / Traefik and scans in the
+# router's firewall log (syslog on UDP 514). Notifies through ntfy.
+crowdsec:
+  enabled: true
+  container_runtime: containerd
+  agent:
+    # Container logs to parse. "namespace" is where this chart is installed.
+    acquisition:
+      - namespace: smarty-home
+        podName: homeassist-*
+        program: home-assistant
+        poll_without_inotify: true
+      - namespace: kube-system
+        podName: traefik-*
+        program: traefik
+        poll_without_inotify: true
+    # Router log over syslog (ASUS: Administration > System > Remote Log Server)
+    additionalAcquisition:
+      - source: syslog
+        listen_addr: 0.0.0.0
+        listen_port: 514
+        labels:
+          type: syslog
+    env:
+      - name: COLLECTIONS
+        value: "crowdsecurity/home-assistant crowdsecurity/traefik crowdsecurity/iptables"
+    # In-cluster only: it also carries the agent's metrics/pprof port (6060).
+    # The router reaches UDP 514 through crowdsec-syslog (templates/), which
+    # exposes nothing else.
+    service:
+      type: ClusterIP
+      ports:
+        - name: syslog
+          port: 514
+          targetPort: 514
+          protocol: UDP
+  lapi:
+    env:
+      - name: NTFY_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: ntfy-credentials
+            key: token-crowdsec
+  config:
+    parsers:
+      s01-parse:
+        # crowdsecurity/home-assistant-logs with a timestamp that allows the
+        # UTC offset Home Assistant now writes (2025-01-01 12:00:00.000+01:00);
+        # the hub parser stops matching at the offset. Used only when the hub
+        # parser fails, so it steps aside once the hub catches up.
+        home-assistant-logs-tz.yaml: |
+          onsuccess: next_stage
+          name: smartyhome/home-assistant-logs-tz
+          description: "Parse Home Assistant logs (timestamps with UTC offset)"
+          filter: "evt.Parsed.program in ['home-assistant', 'hass'] or evt.Parsed.program endsWith 'homeassistant'"
+          pattern_syntax:
+            HATIMESTAMP: '%{YEAR}-%{MONTHNUM}-%{MONTHDAY} %{HOUR}:%{MINUTE}:%{SECOND}(?:%{ISO8601_TIMEZONE})?'
+          nodes:
+            - grok:
+                pattern: "%{HATIMESTAMP:time} WARNING \\(%{DATA:threadName}\\) \\[homeassistant.components.http.ban\\] Login attempt or request with invalid authentication from %{DATA:source_rdns} \\(%{IPORHOST:source_ip}\\). Requested URL: '%{GREEDYDATA:url}'. \\(%{GREEDYDATA:http_user_agent}\\)"
+                apply_on: message
+                statics:
+                  - meta: log_type
+                    value: home-assistant_failed_auth
+            - grok:
+                pattern: "%{HATIMESTAMP:time} WARNING \\(%{DATA:threadName}\\) \\[homeassistant.components.http.ban\\] Login attempt or request with invalid authentication from %{DATA:source_rdns} \\(%{IPORHOST:source_ip}\\). \\(%{GREEDYDATA:http_user_agent}\\)"
+                apply_on: message
+                statics:
+                  - meta: log_type
+                    value: home-assistant_failed_auth
+          statics:
+            - target: StrTime
+              expression: "evt.Parsed.time"
+            # Go layout; fractional seconds are accepted after the seconds.
+            - target: StrTimeFormat
+              value: "2006-01-02 15:04:05Z07:00"
+            - meta: service
+              value: http
+            - meta: source_ip
+              expression: "evt.Parsed.source_ip"
+            - meta: source_rdns
+              expression: "evt.Parsed.source_rdns"
+    notifications:
+      ntfy.yaml: |
+        type: http
+        name: ntfy
+        log_level: info
+        group_wait: 30s
+        format: |
+          {{range .}}{{range .Decisions}}{{.Type}} {{.Value}} for {{.Duration}} ({{.Scenario}})
+          {{end}}{{end}}
+        # ntfy in the same namespace as the CrowdSec LAPI.
+        url: http://ntfy/home-security
+        method: POST
+        headers:
+          Authorization: "Bearer ${NTFY_TOKEN}"
+          Title: "CrowdSec"
+          Tags: "rotating_light"
+    # Replaces CrowdSec's default profiles. Only attacks on the apps (HA login
+    # brute force, HTTP probing through Traefik) push to the phone; the
+    # internet background scanning seen in the router log is recorded quietly.
+    # No bouncer is installed, so ban decisions are recorded (cscli decisions
+    # list) but not enforced; add one (e.g. Traefik's CrowdSec bouncer plugin)
+    # to block.
+    profiles.yaml: |
+      name: app_attack_notify
+      filters:
+       - Alert.Remediation == true && Alert.GetScope() == "Ip" && (Alert.GetScenario() startsWith "crowdsecurity/home-assistant" || Alert.GetScenario() startsWith "crowdsecurity/http")
+      decisions:
+       - type: ban
+         duration: 4h
+      notifications:
+        - ntfy
+      on_success: break
+      ---
+      name: default_ip_remediation
+      filters:
+       - Alert.Remediation == true && Alert.GetScope() == "Ip"
+      decisions:
+       - type: ban
+         duration: 4h
+      on_success: break
+      ---
+      name: default_range_remediation
+      filters:
+       - Alert.Remediation == true && Alert.GetScope() == "Range"
+      decisions:
+       - type: ban
+         duration: 4h
+      on_success: break
