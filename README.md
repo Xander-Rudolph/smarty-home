@@ -55,3 +55,22 @@ On multipass VM to route traffic:
 ```
 sudo iptables -t nat -A PREROUTING -p tcp --dport 80 -j DNAT --to-destination <yourhostip>:80
 ```
+
+## License
+
+GNU General Public License version 3 or later (SPDX: `GPL-3.0-or-later`;
+see [LICENSE](LICENSE)). The chart carries a copy of it,
+`charts/smarty-home/LICENSE`.
+Some bundled files keep their own license:
+
+- the Manrope font in the Keycloak theme: SIL Open Font License 1.1
+  (`charts/smarty-home/charts/sso/files/theme/login/resources/fonts/OFL.txt`);
+- the CrowdSec bouncer plugin for Traefik: Apache License 2.0, with one
+  vendored GPL-3.0 module
+  (`charts/smarty-home/files/crowdsec-bouncer-plugin/licenses/`);
+- the sidebar and account icons in Homepage, drawn after Lucide icons:
+  ISC License, parts from Feather under the MIT License
+  (`charts/smarty-home/charts/homepage/files/licenses/lucide-LICENSE.txt`).
+
+Version 0.2.0 and earlier stay under the Apache License 2.0, the license
+they were published under.
