@@ -55,6 +55,14 @@ spec:
               value: {{ printf "%s/userinfo" $internal | quote }}
             - name: OAUTH2_PROXY_REDIRECT_URL
               value: {{ printf "%s/oauth2/callback" (include "sso.url" .) | quote }}
+            # Signing out (/oauth2/sign_out, see smarty.signOutUrl): before
+            # clearing its cookie, oauth2-proxy ends the Keycloak session
+            # from here, with the ID token from that cookie, so Keycloak
+            # doesn't ask to confirm and the next visit asks for the
+            # password. The cookie holds the ID token as long as the session
+            # store stays the full cookie (no session-cookie-minimal).
+            - name: OAUTH2_PROXY_BACKEND_LOGOUT_URL
+              value: {{ printf "%s/logout?id_token_hint={id_token}" $internal | quote }}
             - name: OAUTH2_PROXY_CODE_CHALLENGE_METHOD
               value: S256
             # One login for every <app>.<domain>.
@@ -71,6 +79,17 @@ spec:
             # of the login takes the same setting.
             - name: OAUTH2_PROXY_COOKIE_SAMESITE
               value: lax
+            # One CSRF cookie per sign-in started (it holds that sign-in's
+            # PKCE verifier). With a single one, any request that starts
+            # another sign-in while the sign-in page is open (an app still
+            # open in another tab after Sign out, say) replaces it, and
+            # signing in on that page ends in oauth2-proxy's "500 Internal
+            # Server Error". The oldest go beyond 10; each expires after 15
+            # minutes anyway.
+            - name: OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST
+              value: "true"
+            - name: OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST_LIMIT
+              value: "10"
             - name: OAUTH2_PROXY_WHITELIST_DOMAINS
               value: {{ printf ".%s" .Values.global.domain | quote }}
             - name: OAUTH2_PROXY_EMAIL_DOMAINS

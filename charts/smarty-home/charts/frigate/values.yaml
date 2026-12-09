@@ -19,6 +19,9 @@ route:
   enabled: true
   subdomain: nvr
   sso: true
+  # With global.sidebar.enabled: only Homepage (and the app itself) may
+  # show this app in a frame (homepage.groups embed: true opens it there).
+  embed: true
   # With route.sso, sign the SSO user in to the app instead of showing the
   # app's own login. Needs route.enabled, route.sso, global.sso.enabled and
   # global.enableTraefikRoutes; otherwise Frigate keeps its own login.
@@ -65,8 +68,12 @@ proxyAuth:
   # defaultRole: viewer:
   #   admin: ["/household"]
   roleMap: {}
-  # Frigate's logout link. Empty: oauth2-proxy's sign-out, then Keycloak's
-  # (ends the SSO session for every app), at auth.<global.domain>.
+  # Frigate's logout link. Empty: Homepage's Sign out
+  # (https://<global.sso.signOut.returnTo>.<domain>/#sign-out), also from
+  # the sidebar's frame: ends the household sign-in in this browser for
+  # every app, then shows the sign-in page. It needs Homepage's Sign out
+  # (homepage.account.enabled, Homepage behind the SSO); without it, set the
+  # SSO sign-out address here (readme: Signing out).
   logoutUrl: ""
 
 mqtt:

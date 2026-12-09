@@ -1,0 +1,94 @@
+{{- /*
+k3s's cluster DNS (CoreDNS) upstreams, through the ConfigMap
+kube-system/coredns-custom: k3s's Corefile imports its *.override keys into
+the main server block, ahead of its own `forward . /etc/resolv.conf` (k3s
+v1.32.10, v1.33.6, v1.34.2 or later), and k3s leaves this ConfigMap alone on
+restarts and upgrades. CoreDNS reloads it while running (about a minute).
+
+Without it, CoreDNS forwards to the nameservers in the node's resolv.conf as
+they were when its pod started (often only the router), and with a single
+upstream every refusal reaches the pods as SERVFAIL.
+
+What it renders:
+- the router's DHCP domains (adguard.localDomains) and the LAN's reverse
+  zones (global.lanCIDRs) go to AdGuard, which asks the router for them
+  (adguard.privateResolvers), so pods name LAN devices as the LAN does. No
+  public fallback: public DNS would answer a name under the house domain
+  with the domain's wildcard record.
+- every other name goes to k3s.clusterDNS.upstreams (public resolvers by
+  default), not through AdGuard: its blocklists change daily and would make
+  cloud integrations depend on them.
+Names are tried in this order; the first zone that matches wins.
+
+Never point an upstream back at the cluster DNS (global.serviceCIDR), the
+pods (global.podCIDR) or a loopback address: CoreDNS would query itself,
+detect the loop at its next start and stop, taking down all cluster DNS.
+Never add cache, loop or errors lines here: the Corefile has them once, a
+second one makes the next CoreDNS start fail. Rollback: turn
+k3s.clusterDNS.enabled off and upgrade (CoreDNS reloads k3s's own forward).
+*/ -}}
+{{- $dns := (.Values.k3s | default dict).clusterDNS | default dict }}
+{{- if $dns.enabled }}
+{{- $up := $dns.upstreams | default list }}
+{{- if not (kindIs "slice" $up) }}
+{{- fail (printf "k3s.clusterDNS.upstreams must be a list of IP addresses such as [1.1.1.1, 9.9.9.9], not %v" $up) }}
+{{- end }}
+{{- if not $up }}
+{{- fail "k3s.clusterDNS.upstreams is empty: list the resolvers CoreDNS should ask for internet names, such as [1.1.1.1, 9.9.9.9]" }}
+{{- end }}
+{{- $ag := .Values.adguard | default dict }}
+{{- $agDNS := $ag.dns | default dict }}
+{{- $agIP := $agDNS.hostIP | default .Values.global.lanIP | toString }}
+{{- $agAddr := "" }}
+{{- if and $ag.enabled $ag.privateResolvers $agDNS.hostPort }}
+{{- $agAddr = printf "%s:%v" $agIP $agDNS.hostPort }}
+{{- end }}
+{{- $v4 := "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])([.](25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$" }}
+{{- range $up }}
+{{- $u := toString . }}
+{{- if regexMatch $v4 $u }}
+{{- range list $.Values.global.podCIDR $.Values.global.serviceCIDR "127.0.0.0/8" }}
+{{- if include "smarty.ipv4InCIDR" (dict "ip" $u "cidr" .) }}
+{{- fail (printf "k3s.clusterDNS.upstreams: %s is inside %s (the pods, the cluster's services or loopback): CoreDNS would forward to itself, find the loop at its next start and stop, taking down all cluster DNS. Use resolvers outside the cluster." $u .) }}
+{{- end }}
+{{- end }}
+{{- if and (eq $u $agIP) $ag.enabled (not $ag.privateResolvers) }}
+{{- fail (printf "k3s.clusterDNS.upstreams: %s is AdGuard, and adguard.privateResolvers is empty, so AdGuard would send private reverse lookups to its own resolver, the cluster DNS: a loop. Set adguard.privateResolvers (the router), or use other upstreams." $u) }}
+{{- end }}
+{{- else if not (and (contains ":" $u) (eq (include "smarty.ipv6CIDR" (printf "%s/128" $u)) "v6")) }}
+{{- fail (printf "k3s.clusterDNS.upstreams: %q is not an IP address (names and CIDRs don't work here)" $u) }}
+{{- end }}
+{{- end }}
+{{- $zones := list }}
+{{- if $agAddr }}
+{{- range $ag.localDomains }}
+{{- $zones = append $zones (toString . | trimSuffix ".") }}
+{{- end }}
+{{- range (include "smarty.cidrList" (dict "value" .Values.global.lanCIDRs "key" "global.lanCIDRs" "example" "192.168.1.0/24") | fromJsonArray) }}
+{{- if eq (include "smarty.cidrFamily" .) "v4" }}
+{{- $o := splitList "." (first (splitList "/" .)) }}
+{{- $bits := atoi (last (splitList "/" .)) }}
+{{- if ge $bits 24 }}
+{{- $zones = append $zones (printf "%s.%s.%s.in-addr.arpa" (index $o 2) (index $o 1) (index $o 0)) }}
+{{- else if ge $bits 16 }}
+{{- $zones = append $zones (printf "%s.%s.in-addr.arpa" (index $o 1) (index $o 0)) }}
+{{- else if ge $bits 8 }}
+{{- $zones = append $zones (printf "%s.in-addr.arpa" (index $o 0)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+data:
+  smarty-upstreams.override: |
+    {{- range uniq $zones }}
+    forward {{ . }} {{ $agAddr }}
+    {{- end }}
+    forward . {{ join " " $up }}
+{{- end }}

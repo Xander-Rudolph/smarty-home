@@ -1,0 +1,52 @@
+{{- if .Values.global.enableTraefikRoutes }}
+# Keeps Keycloak's admin side on the LAN: the admin console and admin API
+# (/admin) and the master realm (/realms/master, where the admin console
+# signs in) answer 403 to every client inside the pod network (global.podCIDR
+# plus global.podCIDRs), to VPN clients (global.vpn.subnets) and, with
+# global.lanCIDRs, to every client outside those subnets (sso.adminNotFromLAN,
+# smarty.lanOnlyMatch). Tunnel traffic reaches Traefik from the cloudflared
+# pods, so it is refused; LAN clients reach Traefik through its host ports
+# (k3s.manageTraefik) with their own addresses and are let through.
+# Traefik's ClientIP matcher uses the connection's address, not
+# X-Forwarded-For, so a header can't fake it, and Traefik cleans the path
+# (//admin, /./admin) before matching. The household realm's sign-in,
+# account console and the SSO endpoints are not affected. In-cluster
+# clients that need the admin API (the sync Job) talk to the keycloak
+# Service directly, not through Traefik. Keycloak's own rule (routes.yaml)
+# leaves those requests out too, so while this route is missing or broken
+# (e.g. for a moment at install, before its Middleware exists) they get 404
+# instead of Keycloak.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: keycloak-admin-deny
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  # Allows only the loopback address, which never reaches this route: a
+  # deny-all for the requests the route below matches.
+  ipAllowList:
+    sourceRange:
+      - 127.0.0.1/32
+---
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: IngressRoute
+metadata:
+  name: sso-admin-lan-only
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  {{- include "smarty.routeEntry" . | nindent 2 }}
+  routes:
+    - match: Host(`{{ include "smarty.host" . }}`) && {{ include "sso.adminNotFromLAN" . }}
+      kind: Rule
+      # Ahead of every other route on the SSO host, whatever their length.
+      priority: 10000
+      middlewares:
+        - name: keycloak-admin-deny
+      # Never reached (the Middleware answers first), and nothing behind it:
+      # no change to the Middleware can let a pod through to Keycloak.
+      services:
+        - name: noop@internal
+          kind: TraefikService
+{{- end }}

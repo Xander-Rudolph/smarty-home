@@ -1,0 +1,47 @@
+{{- /*
+Shown after helm install and upgrade: only settings that need a step of
+yours. Subchart values are read with their defaults (Helm merges them in).
+*/ -}}
+{{- $g := .Values.global }}
+{{- $ha := .Values.homeassist | default dict }}
+{{- $har := $ha.route | default dict }}
+{{- $hp := .Values.homepage | default dict }}
+{{- $hpr := $hp.route | default dict }}
+{{- $fr := .Values.frigate | default dict }}
+{{- $frr := $fr.route | default dict }}
+{{- $routes := and $g.enableTraefikRoutes $g.sso.enabled }}
+{{- $homeSignOut := and $routes $hp.enabled $hpr.enabled $hpr.sso ($hp.account | default dict).enabled }}
+smarty-home {{ .Chart.Version }} ({{ .Release.Name }} in {{ .Release.Namespace }}).
+{{- if and $routes $ha.enabled $har.enabled $har.sso $har.ssoLogin (empty $har.ssoUsers) }}
+
+Home Assistant's SSO login is on and homeassist.route.ssoUsers is empty: an
+SSO user is signed in only to the Home Assistant user of the same username
+(Settings > People > Users); everyone else gets Home Assistant's own login,
+and Home Assistant's log names them once ("SSO user ... has no active Home
+Assistant user"). Map them in values.local.yaml:
+  homeassist:
+    route:
+      ssoUsers:
+        <keycloak username>: <home assistant username>
+{{- end }}
+{{- if and $routes $fr.enabled $frr.enabled $frr.sso $frr.ssoLogin (not ($fr.proxyAuth | default dict).logoutUrl) (not $homeSignOut) }}
+
+Frigate's logout button opens Homepage's Sign out
+({{ include "smarty.signOutPageUrl" . }}), which is off here
+(homepage.account.enabled, or Homepage's route without the SSO). Set
+frigate.proxyAuth.logoutUrl to the SSO sign-out address (readme: Signing out).
+{{- end }}
+{{- if and $g.enableTraefikRoutes (not (.Values.k3s | default dict).manageTraefik) }}
+{{- $lanOnly := list }}
+{{- range include "smarty.lanDevices" . | fromJsonArray }}
+{{- if .lanOnly }}{{ $lanOnly = append $lanOnly .host }}{{ end }}
+{{- end }}
+{{- if $lanOnly }}
+
+k3s.manageTraefik is false. k3s's stock Traefik then sees every LAN client
+as a pod address, so the LAN-only devices ({{ join ", " $lanOnly }})
+answer 403 to everyone, as Keycloak's admin console does. On k3s set
+k3s.manageTraefik: true (readme: LAN devices > LAN-only or published);
+with another Traefik, make sure it sees the clients' own addresses.
+{{- end }}
+{{- end }}

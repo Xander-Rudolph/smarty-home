@@ -1,4 +1,5 @@
 {{- $kc := .Values.keycloak -}}
+{{- $themed := eq (include "sso.loginTheme" .) (include "sso.themeName" .) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,6 +14,8 @@ spec:
     metadata:
       annotations:
         checksum/realm: {{ include (print $.Template.BasePath "/realm.yaml") . | sha256sum }}
+        # Keycloak caches themes until it restarts.
+        checksum/theme: {{ include (print $.Template.BasePath "/theme.yaml") . | sha256sum }}
       labels:
         {{- include "sso.selectorLabels" (dict "ctx" . "component" "keycloak") | nindent 8 }}
     spec:
@@ -94,10 +97,26 @@ spec:
             - name: realm
               mountPath: /opt/keycloak/data/import
               readOnly: true
+            {{- if $themed }}
+            # A folder theme: Keycloak picks it up at start, no build needed.
+            - name: theme
+              mountPath: /opt/keycloak/themes/{{ include "sso.themeName" . }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: realm
           configMap:
             name: keycloak-realm
+        {{- if $themed }}
+        - name: theme
+          configMap:
+            name: keycloak-theme
+            items:
+              {{- range (include "sso.themeFiles" . | fromJson).files }}
+              - key: {{ .key }}
+                path: {{ .path }}
+              {{- end }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

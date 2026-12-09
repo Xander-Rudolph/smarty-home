@@ -1,0 +1,790 @@
+/*
+ * Smarty Home login theme: Keycloak's keycloak.v2 login pages (PatternFly 5)
+ * in Homepage's look (dark, colour "slate"): a flat slate page, translucent
+ * cards with small radii, Manrope, slate text and buttons. Loaded after
+ * keycloak.v2's styles.css; templates are Keycloak's own. Keycloak 26.x
+ * only: Keycloak 27 removed keycloak.v2 (see theme.properties).
+ *
+ * Contrast (WCAG AA) on the card (#293445): body text 10:1, secondary text
+ * 8.5:1, links 6.5:1, error text 6.6:1, input and checkbox borders and focus
+ * rings at least 3:1.
+ */
+
+/* Manrope (variable, weights 200-800), the font Homepage uses. SIL Open Font
+ * License 1.1, see ../fonts/OFL.txt. Source: github.com/googlefonts/manrope,
+ * fonts/webfonts/Manrope[wght].woff2 at commit 468c0dbe38ef. */
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("../fonts/Manrope-wght.woff2") format("woff2");
+}
+
+:root {
+  /* Homepage's slate palette (Tailwind slate) */
+  --sh-slate-100: #f1f5f9;
+  --sh-slate-200: #e2e8f0;
+  --sh-slate-300: #cbd5e1;
+  --sh-slate-400: #94a3b8;
+  --sh-slate-500: #64748b;
+  --sh-slate-600: #475569;
+  --sh-slate-700: #334155;
+  --sh-slate-800: #1e293b;
+  --sh-slate-900: #0f172a;
+
+  --sh-page: var(--sh-slate-800);
+  --sh-card: rgba(255, 255, 255, 0.05);          /* #293445 on the page */
+  --sh-card-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.2), 0 2px 4px -2px rgba(15, 23, 42, 0.2);
+  --sh-inset: rgba(15, 23, 42, 0.35);            /* inputs: Homepage's stat tiles, a bit darker */
+  --sh-text: var(--sh-slate-200);
+  --sh-text-strong: var(--sh-slate-100);
+  --sh-text-muted: var(--sh-slate-300);
+  --sh-text-faint: var(--sh-slate-400);
+  --sh-border: #7c8ca3;                          /* between slate-400 and -500: 3.7:1 on the card */
+  --sh-border-hover: var(--sh-slate-400);
+  --sh-focus: var(--sh-accent);                  /* focus rings */
+  --sh-accent: #34d399;                          /* Homepage's green status dot, lighter for text */
+  --sh-accent-hover: #6ee7b7;
+  --sh-accent-strong: #00bc7d;                   /* the status dot itself */
+  --sh-danger: #f87171;
+  --sh-danger-text: #fca5a5;
+  --sh-radius: 6px;                              /* Homepage's cards */
+  --sh-radius-sm: 4px;                           /* Homepage's stat tiles */
+  --sh-font: "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+
+  /* keycloak.v2's own variables */
+  --keycloak-bg-logo-url: none;
+  --keycloak-card-top-color: transparent;
+
+  --pf-v5-global--FontFamily--text: var(--sh-font);
+  --pf-v5-global--FontFamily--text--vf: var(--sh-font);
+  --pf-v5-global--FontFamily--heading: var(--sh-font);
+  --pf-v5-global--FontFamily--heading--vf: var(--sh-font);
+}
+
+/* PatternFly's dark palette, mapped onto slate. */
+.pf-v5-theme-dark {
+  --pf-v5-global--BackgroundColor--100: var(--sh-page);
+  --pf-v5-global--BackgroundColor--150: var(--sh-page);
+  --pf-v5-global--BackgroundColor--200: var(--sh-slate-900);
+  --pf-v5-global--BackgroundColor--300: #293445;
+  --pf-v5-global--BackgroundColor--400: #202a3c;
+  --pf-v5-global--BackgroundColor--dark-100: var(--sh-page);
+  --pf-v5-global--BackgroundColor--light-100: var(--sh-page);
+  --pf-v5-global--BorderColor--100: var(--sh-slate-600);
+  --pf-v5-global--BorderColor--200: var(--sh-slate-600);
+  --pf-v5-global--BorderColor--300: var(--sh-border);
+  --pf-v5-global--BorderColor--400: var(--sh-border);
+  --pf-v5-global--Color--100: var(--sh-text);
+  --pf-v5-global--Color--200: var(--sh-text-muted);
+  --pf-v5-global--Color--light-100: var(--sh-text);
+  --pf-v5-global--Color--light-200: var(--sh-text-muted);
+  --pf-v5-global--Color--dark-100: var(--sh-text);
+  --pf-v5-global--Color--dark-200: var(--sh-text-faint);
+  --pf-v5-global--icon--Color--light: var(--sh-text-faint);
+  --pf-v5-global--icon--Color--dark: var(--sh-text);
+  --pf-v5-global--primary-color--100: var(--sh-accent);
+  --pf-v5-global--primary-color--200: var(--sh-accent-hover);
+  --pf-v5-global--primary-color--300: var(--sh-slate-600);
+  --pf-v5-global--primary-color--400: #fff;
+  --pf-v5-global--active-color--100: var(--sh-accent-strong);
+  --pf-v5-global--link--Color: var(--sh-accent);
+  --pf-v5-global--link--Color--hover: var(--sh-accent-hover);
+  --pf-v5-global--link--Color--visited: var(--sh-accent);
+  --pf-v5-global--disabled-color--100: var(--sh-slate-400);
+  --pf-v5-global--disabled-color--200: rgba(15, 23, 42, 0.5);
+  --pf-v5-global--disabled-color--300: var(--sh-slate-300);
+  --pf-v5-global--danger-color--100: var(--sh-danger);
+  --pf-v5-global--danger-color--200: var(--sh-danger-text);
+  --pf-v5-global--warning-color--100: #fbbf24;
+  --pf-v5-global--warning-color--200: #fde68a;
+  --pf-v5-global--success-color--100: var(--sh-accent-strong);
+  --pf-v5-global--success-color--200: #a7f3d0;
+  --pf-v5-global--info-color--100: #7dd3fc;
+  --pf-v5-global--info-color--200: #bae6fd;
+  --pf-v5-global--BorderRadius--sm: var(--sh-radius);
+}
+
+html {
+  color-scheme: dark;
+  background: var(--sh-page);
+}
+
+html,
+body {
+  font-family: var(--sh-font);
+  letter-spacing: 0.1px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.login-pf body {
+  background: var(--sh-page);
+  color: var(--sh-text);
+  min-height: 100%;
+}
+
+/* Layout: the realm name over one card, near the top like Homepage's groups. */
+.pf-v5-c-login {
+  --pf-v5-c-login--PaddingTop: clamp(1rem, 8vh, 5rem);
+  --pf-v5-c-login--PaddingBottom: 2rem;
+  align-items: flex-start;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.pf-v5-c-login__container {
+  grid-template-columns: minmax(0, 30rem);
+  grid-template-areas: "header" "main";
+  padding-inline: 1rem;
+  width: 100%;
+}
+
+/* Realm name, like a Homepage group heading with its icon. */
+.pf-v5-c-login__header {
+  margin-block: 0 0.75rem;
+  padding-inline: 0.25rem;
+}
+
+/* Homepage's group headings: 20px, medium, slate-300. A long name without
+ * spaces wraps instead of widening the page. */
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--sh-text-muted) !important;
+  font-family: var(--sh-font);
+  font-size: 1.25rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.75rem;
+  overflow-wrap: anywhere;
+  text-align: start;
+  text-transform: none;
+  white-space: normal;
+}
+
+#kc-header-wrapper::before {
+  content: "";
+  flex: none;
+  width: 1.625rem;
+  height: 1.625rem;
+  background: linear-gradient(var(--sh-slate-300), var(--sh-slate-500));
+  -webkit-mask: url("../img/logo.svg") center / contain no-repeat;
+  mask: url("../img/logo.svg") center / contain no-repeat;
+}
+
+/* Master realm (admin console sign-in): its name is the Keycloak logo;
+ * show the logo's text instead, in the same style, and no house icon, so
+ * this sign-in is told apart from the household's at a glance. */
+#kc-header-wrapper div.kc-logo-text {
+  width: auto;
+  height: auto;
+  margin: 0;
+  background: none;
+}
+
+#kc-header-wrapper div.kc-logo-text span {
+  display: inline;
+}
+
+#kc-header-wrapper:has(.kc-logo-text)::before {
+  display: none;
+}
+
+/* The card */
+.pf-v5-c-login__main {
+  --pf-v5-c-login__main--BackgroundColor: var(--sh-card);
+  --pf-v5-c-login__main--BoxShadow: var(--sh-card-shadow);
+  --pf-v5-c-login__main--MarginBottom: 0;
+  --pf-v5-c-login__main-header--PaddingTop: 1.75rem;
+  --pf-v5-c-login__main-header--PaddingRight: 2rem;
+  --pf-v5-c-login__main-header--PaddingBottom: 1rem;
+  --pf-v5-c-login__main-header--PaddingLeft: 2rem;
+  --pf-v5-c-login__main-body--PaddingRight: 2rem;
+  --pf-v5-c-login__main-body--PaddingLeft: 2rem;
+  --pf-v5-c-login__main-body--PaddingBottom: 2rem;
+  --pf-v5-c-login__main-footer--PaddingBottom: 0;
+  background-color: var(--sh-card);
+  border-radius: var(--sh-radius);
+}
+
+.pf-v5-c-login__main-header {
+  border-top: none;
+}
+
+#kc-page-title {
+  color: var(--sh-text-strong);
+  font-family: var(--sh-font);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.75rem;
+}
+
+.pf-v5-c-login__main-body,
+.pf-v5-c-login__main-body p,
+.pf-v5-c-login__main-body li {
+  color: var(--sh-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.pf-v5-c-login__main-body p + p {
+  margin-top: 0.5rem;
+}
+
+/* Logout confirmation: room between the question and the button. */
+.pf-v5-c-login__main-body .instruction + form {
+  margin-top: 1.25rem;
+}
+
+/* The username shown above the OTP field, and "Try another way" under the
+ * form (keycloak.v2 spaces them on wide screens only). */
+.pf-v5-c-login__main-body > .pf-v5-u-mb-md-on-md {
+  margin-bottom: 1.25rem !important;
+}
+
+#try-another-way {
+  margin-top: 0.75rem !important;
+}
+
+/* Links */
+.pf-v5-c-login a:not(.pf-v5-c-button) {
+  color: var(--sh-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.pf-v5-c-login a:not(.pf-v5-c-button):hover {
+  color: var(--sh-accent-hover);
+}
+
+/* Form */
+.pf-v5-c-form {
+  --pf-v5-c-form--GridGap: 1.25rem;
+  --pf-v5-c-form__label--FontSize: 0.875rem;
+  --pf-v5-c-form__label-text--FontWeight: 500;
+  --pf-v5-c-form__group-label--PaddingBottom: 0.375rem;
+}
+
+.pf-v5-c-form__label,
+.pf-v5-c-form__label-text {
+  color: var(--sh-text-muted);
+}
+
+.pf-v5-c-form__label-required {
+  color: var(--sh-danger);
+}
+
+/* Labels outside a label group (authenticator setup page) */
+.pf-v5-c-form__group > div.pf-v5-c-form__label {
+  padding-bottom: 0.375rem;
+}
+
+/* Inputs: dark inset boxes with a full border (not PatternFly's underline). */
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--BackgroundColor: var(--sh-inset);
+  --pf-v5-c-form-control--Color: var(--sh-text-strong);
+  --pf-v5-c-form-control--PaddingTop: 0.5625rem;
+  --pf-v5-c-form-control--PaddingBottom: 0.5625rem;
+  --pf-v5-c-form-control--inset--base: 0.75rem;
+  --pf-v5-c-form-control--before--BorderTopColor: var(--sh-border);
+  --pf-v5-c-form-control--before--BorderRightColor: var(--sh-border);
+  --pf-v5-c-form-control--before--BorderBottomColor: var(--sh-border);
+  --pf-v5-c-form-control--before--BorderLeftColor: var(--sh-border);
+  --pf-v5-c-form-control--before--BorderBottomWidth: 1px;
+  --pf-v5-c-form-control--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--hover--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--focus--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--focus--after--BorderBottomWidth: 0;
+  --pf-v5-c-form-control--m-readonly--BackgroundColor: rgba(15, 23, 42, 0.2);
+  --pf-v5-c-form-control--m-readonly--hover--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-readonly--focus--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-error--after--BorderBottomColor: transparent;
+  --pf-v5-c-form-control--m-placeholder--Color: var(--sh-text-faint);
+  border-radius: var(--sh-radius);
+}
+
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after {
+  border-radius: inherit;
+}
+
+.pf-v5-c-form-control:hover {
+  --pf-v5-c-form-control--before--BorderTopColor: var(--sh-border-hover);
+  --pf-v5-c-form-control--before--BorderRightColor: var(--sh-border-hover);
+  --pf-v5-c-form-control--before--BorderBottomColor: var(--sh-border-hover);
+  --pf-v5-c-form-control--before--BorderLeftColor: var(--sh-border-hover);
+}
+
+.pf-v5-c-form-control.pf-m-readonly {
+  --pf-v5-c-form-control--Color: var(--sh-text-muted);
+  --pf-v5-c-form-control--before--BorderTopColor: var(--sh-slate-600);
+  --pf-v5-c-form-control--before--BorderRightColor: var(--sh-slate-600);
+  --pf-v5-c-form-control--before--BorderBottomColor: var(--sh-slate-600);
+  --pf-v5-c-form-control--before--BorderLeftColor: var(--sh-slate-600);
+}
+
+.pf-v5-c-form-control.pf-m-error {
+  --pf-v5-c-form-control--before--BorderTopColor: var(--sh-danger);
+  --pf-v5-c-form-control--before--BorderRightColor: var(--sh-danger);
+  --pf-v5-c-form-control--before--BorderBottomColor: var(--sh-danger);
+  --pf-v5-c-form-control--before--BorderLeftColor: var(--sh-danger);
+  --pf-v5-c-form-control--m-error__icon--m-status--Color: var(--sh-danger);
+}
+
+/* Profile and registration fields (user-profile-commons.ftl) mark an error
+ * only with aria-invalid on the input, not with pf-m-error. */
+@supports selector(:has(*)) {
+  .pf-v5-c-form-control:has(> [aria-invalid="true"]) {
+    --pf-v5-c-form-control--before--BorderTopColor: var(--sh-danger);
+    --pf-v5-c-form-control--before--BorderRightColor: var(--sh-danger);
+    --pf-v5-c-form-control--before--BorderBottomColor: var(--sh-danger);
+    --pf-v5-c-form-control--before--BorderLeftColor: var(--sh-danger);
+  }
+
+  .pf-v5-c-form-control:has(> [aria-invalid="true"]):focus-within {
+    outline-color: var(--sh-danger);
+  }
+}
+
+.pf-v5-c-form-control > :is(input, select, textarea) {
+  border-radius: inherit;
+  font-family: var(--sh-font);
+  font-size: 1rem; /* 16px: phones don't zoom in on focus */
+}
+
+/* Browser autofill: keep the field's own fill and text colour (browsers
+ * otherwise paint a light or tinted box). The inset fill as it looks on the
+ * card. */
+.pf-v5-c-form-control > input:is(:-webkit-autofill, :autofill) {
+  -webkit-text-fill-color: var(--sh-text-strong);
+  caret-color: var(--sh-text-strong);
+  box-shadow: 0 0 0 100vmax #202a3c inset;
+  transition: background-color 0s 600000s;
+}
+
+/* Focus: a clear ring outside the field (PatternFly's is a thin underline). */
+.pf-v5-c-form-control:focus-within {
+  outline: 2px solid var(--sh-focus);
+  outline-offset: 2px;
+}
+
+.pf-v5-c-form-control.pf-m-error:focus-within {
+  outline-color: var(--sh-danger);
+}
+
+.pf-v5-c-form-control > :is(input, select, textarea):focus {
+  outline: none;
+}
+
+/* A field with a button (password, username + restart): ring the pair. */
+@supports selector(:has(*)) {
+  .pf-v5-c-input-group .pf-v5-c-form-control:focus-within {
+    outline: none;
+  }
+
+  .pf-v5-c-input-group:has(.pf-v5-c-form-control:focus-within) {
+    border-radius: var(--sh-radius);
+    outline: 2px solid var(--sh-focus);
+    outline-offset: 2px;
+  }
+
+  .pf-v5-c-input-group:has(.pf-v5-c-form-control.pf-m-error:focus-within) {
+    outline-color: var(--sh-danger);
+  }
+}
+
+.pf-v5-c-login :is(a, button, input[type="submit"], input[type="checkbox"], [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--sh-focus);
+  outline-offset: 2px;
+}
+
+/* Password field + eye button, username + restart button: one rounded box. */
+.pf-v5-c-input-group {
+  --pf-v5-c-input-group__item--BorderColor--base: var(--sh-border);
+  --pf-v5-c-input-group__item--BorderColor--accent: var(--sh-border);
+}
+
+.pf-v5-c-input-group > .pf-v5-c-input-group__item:not(:last-child) .pf-v5-c-form-control {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.pf-v5-c-input-group > .pf-v5-c-input-group__item:not(:first-child) {
+  margin-inline-start: -1px;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  --pf-v5-c-button--m-control--BackgroundColor: var(--sh-inset);
+  --pf-v5-c-button--m-control--hover--BackgroundColor: rgba(255, 255, 255, 0.08);
+  --pf-v5-c-button--m-control--focus--BackgroundColor: rgba(255, 255, 255, 0.08);
+  --pf-v5-c-button--m-control--active--BackgroundColor: rgba(255, 255, 255, 0.08);
+  --pf-v5-c-button--m-control--Color: var(--sh-text-muted);
+  --pf-v5-c-button--m-control--hover--Color: var(--sh-text-strong);
+  --pf-v5-c-button--m-control--focus--Color: var(--sh-text-strong);
+  --pf-v5-c-button--m-control--after--BorderTopColor: var(--sh-border);
+  --pf-v5-c-button--m-control--after--BorderRightColor: var(--sh-border);
+  --pf-v5-c-button--m-control--after--BorderBottomColor: var(--sh-border);
+  --pf-v5-c-button--m-control--after--BorderLeftColor: var(--sh-border);
+  --pf-v5-c-button--m-control--hover--after--BorderBottomColor: var(--sh-border);
+  --pf-v5-c-button--m-control--focus--after--BorderBottomColor: var(--sh-border);
+  --pf-v5-c-button--m-control--active--after--BorderBottomColor: var(--sh-border);
+  --pf-v5-c-button--m-control--hover--after--BorderBottomWidth: 1px;
+  --pf-v5-c-button--m-control--focus--after--BorderBottomWidth: 1px;
+  --pf-v5-c-button--m-control--active--after--BorderBottomWidth: 1px;
+  min-width: 2.75rem;
+  border-radius: 0 var(--sh-radius) var(--sh-radius) 0;
+}
+
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
+  border-radius: 0 var(--sh-radius) var(--sh-radius) 0;
+}
+
+/* Buttons, like Homepage's own sign-in button. */
+.pf-v5-c-button {
+  --pf-v5-c-button--FontWeight: 600;
+  --pf-v5-c-button--BorderRadius: var(--sh-radius);
+  --pf-v5-c-button--after--BorderRadius: var(--sh-radius);
+  font-family: var(--sh-font);
+}
+
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--sh-slate-600);
+  --pf-v5-c-button--m-primary--Color: #fff;
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--sh-slate-500);
+  --pf-v5-c-button--m-primary--hover--Color: #fff;
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--sh-slate-500);
+  --pf-v5-c-button--m-primary--focus--Color: #fff;
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--sh-slate-500);
+  --pf-v5-c-button--m-primary--active--Color: #fff;
+  --pf-v5-c-button--PaddingTop: 0.625rem;
+  --pf-v5-c-button--PaddingBottom: 0.625rem;
+  box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.25), 0 4px 6px -4px rgba(15, 23, 42, 0.25);
+  transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.pf-v5-c-button.pf-m-secondary {
+  --pf-v5-c-button--m-secondary--Color: var(--sh-text);
+  --pf-v5-c-button--m-secondary--hover--Color: var(--sh-text-strong);
+  --pf-v5-c-button--m-secondary--focus--Color: var(--sh-text-strong);
+  --pf-v5-c-button--m-secondary--active--Color: var(--sh-text-strong);
+  --pf-v5-c-button--m-secondary--BackgroundColor: transparent;
+  --pf-v5-c-button--m-secondary--hover--BackgroundColor: rgba(255, 255, 255, 0.05);
+  --pf-v5-c-button--m-secondary--focus--BackgroundColor: rgba(255, 255, 255, 0.05);
+  --pf-v5-c-button--m-secondary--active--BackgroundColor: rgba(255, 255, 255, 0.05);
+  --pf-v5-c-button--m-secondary--after--BorderColor: var(--sh-border);
+  --pf-v5-c-button--m-secondary--hover--after--BorderColor: var(--sh-border-hover);
+  --pf-v5-c-button--m-secondary--focus--after--BorderColor: var(--sh-border-hover);
+  --pf-v5-c-button--m-secondary--active--after--BorderColor: var(--sh-border-hover);
+  --pf-v5-c-button--PaddingTop: 0.625rem;
+  --pf-v5-c-button--PaddingBottom: 0.625rem;
+}
+
+.pf-v5-c-button.pf-m-secondary:is(:hover, :focus)::after {
+  border-width: 1px;
+}
+
+.pf-v5-c-button.pf-m-link {
+  --pf-v5-c-button--m-link--Color: var(--sh-accent);
+  --pf-v5-c-button--m-link--hover--Color: var(--sh-accent-hover);
+  --pf-v5-c-button--m-link--focus--Color: var(--sh-accent-hover);
+}
+
+/* Checkboxes */
+.pf-v5-c-check {
+  --pf-v5-c-check__label--Color: var(--sh-text-muted);
+  --pf-v5-c-check__label--FontSize: 0.875rem;
+  /* 22px lines, as in the body text. PatternFly moves the box down by half
+   * the line minus half the box: 3px, a whole pixel, so its edges stay
+   * sharp (with 21px lines they blur across two pixel rows). */
+  --pf-v5-c-check__label--LineHeight: calc(22 / 14);
+}
+
+/* Drawn by the theme: the browser's own dark checkbox is a grey square with
+ * faint edges. Unchecked like the inputs, checked in the accent green. */
+.pf-v5-c-login input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  border: 1px solid var(--sh-border);
+  border-radius: var(--sh-radius-sm);
+  background: var(--sh-inset) no-repeat center / 0.75rem;
+  cursor: pointer;
+}
+
+.pf-v5-c-login input[type="checkbox"]:hover {
+  border-color: var(--sh-border-hover);
+}
+
+.pf-v5-c-login input[type="checkbox"]:checked {
+  border-color: var(--sh-accent-strong);
+  background-color: var(--sh-accent-strong);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230f172a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+}
+
+/* High-contrast modes replace the colours, which would hide the tick: use
+ * the system's own checkbox there. */
+@media (forced-colors: active) {
+  .pf-v5-c-login input[type="checkbox"] {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+}
+
+/* (outside PatternFly's check component, e.g. the recovery codes page) */
+.pf-v5-c-login input[type="checkbox"]:not(.pf-v5-c-check__input) + label {
+  margin-inline-start: 0.5rem;
+}
+
+/* There a row of flex drops the space between box and label, so the label
+   lines up with PatternFly's checkboxes. */
+@supports selector(:has(*)) {
+  .pf-v5-c-login div:has(> input[type="checkbox"]:not(.pf-v5-c-check__input) + label) {
+    display: flex;
+    align-items: center;
+    column-gap: 0.5rem;
+  }
+
+  .pf-v5-c-login div:has(> input[type="checkbox"]:not(.pf-v5-c-check__input) + label) > label {
+    margin-inline-start: 0;
+  }
+}
+
+/* Field errors */
+.pf-v5-c-helper-text {
+  --pf-v5-c-helper-text__item-text--m-error--Color: var(--sh-danger-text);
+  --pf-v5-c-helper-text__item-icon--m-error--Color: var(--sh-danger);
+}
+
+.pf-v5-c-form__helper-text,
+.kc-feedback-text {
+  font-size: 0.8125rem;
+}
+
+/* Messages: tinted boxes like the error box on Homepage's sign-in page. */
+.pf-v5-c-alert.pf-m-inline {
+  --pf-v5-c-alert--BoxShadow: none;
+  --pf-v5-c-alert--BorderTopWidth: 0;
+  --pf-v5-c-alert--PaddingTop: 0.625rem;
+  --pf-v5-c-alert--PaddingRight: 0.75rem;
+  --pf-v5-c-alert--PaddingBottom: 0.625rem;
+  --pf-v5-c-alert--PaddingLeft: 0.75rem;
+  --pf-v5-c-alert__title--FontWeight: 500;
+  --pf-v5-c-alert--m-inline--BackgroundColor: rgba(15, 23, 42, 0.35);
+  --sh-alert-fg: var(--sh-text);
+  --sh-alert-icon: var(--sh-text-muted);
+  --sh-alert-border: var(--sh-slate-600);
+  --sh-alert-bg: rgba(15, 23, 42, 0.35);
+  background-color: var(--sh-alert-bg);
+  border: 1px solid var(--sh-alert-border);
+  border-radius: var(--sh-radius);
+}
+
+.pf-v5-c-alert.pf-m-inline::before {
+  display: none;
+}
+
+.pf-v5-c-alert.pf-m-inline .pf-v5-c-alert__title {
+  color: var(--sh-alert-fg);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.pf-v5-c-alert.pf-m-inline .pf-v5-c-alert__icon {
+  color: var(--sh-alert-icon);
+}
+
+.pf-v5-c-alert.pf-m-inline.pf-m-danger {
+  --sh-alert-fg: #fecaca;
+  --sh-alert-icon: var(--sh-danger);
+  --sh-alert-border: rgba(248, 113, 113, 0.45);
+  --sh-alert-bg: rgba(127, 29, 29, 0.3);
+}
+
+.pf-v5-c-alert.pf-m-inline.pf-m-warning {
+  --sh-alert-fg: #fde68a;
+  --sh-alert-icon: #fbbf24;
+  --sh-alert-border: rgba(251, 191, 36, 0.4);
+  --sh-alert-bg: rgba(120, 53, 15, 0.3);
+}
+
+.pf-v5-c-alert.pf-m-inline.pf-m-success {
+  --sh-alert-fg: #a7f3d0;
+  --sh-alert-icon: var(--sh-accent-strong);
+  --sh-alert-border: rgba(0, 188, 125, 0.45);
+  --sh-alert-bg: rgba(6, 78, 59, 0.3);
+}
+
+.pf-v5-c-alert.pf-m-inline.pf-m-info {
+  --sh-alert-fg: #bae6fd;
+  --sh-alert-icon: #7dd3fc;
+  --sh-alert-border: rgba(125, 211, 252, 0.4);
+  --sh-alert-bg: rgba(12, 74, 110, 0.3);
+}
+
+/* Lists (authenticator setup steps) */
+.pf-v5-c-list {
+  --pf-v5-c-list--li--MarginTop: 0.5rem;
+}
+
+.pf-v5-c-list li::marker {
+  color: var(--sh-text-faint);
+}
+
+.pf-v5-c-list ul {
+  margin-top: 0.25rem;
+}
+
+.pf-v5-c-list ul li + li {
+  margin-top: 0.125rem;
+}
+
+#kc-totp-secret-key {
+  color: var(--sh-text-strong);
+  font-family: var(--pf-v5-global--FontFamily--monospace);
+  overflow-wrap: anywhere;
+}
+
+/* Recovery codes (when the realm turns them on): monospace like the key
+   above, and one column where two would break the codes (phones). */
+#kc-recovery-codes-list {
+  color: var(--sh-text-strong);
+  font-family: var(--pf-v5-global--FontFamily--monospace);
+  columns: 2 9rem;
+  column-gap: 2rem;
+}
+
+#kc-recovery-codes-settings-form [type="submit"] {
+  margin-top: 1.25rem;
+}
+
+/* QR code: kept black on white, with a white margin for scanners. */
+.kc-qr-code img {
+  box-sizing: content-box;
+  padding: 0.5rem;
+  background: #fff;
+  border: none;
+  border-radius: var(--sh-radius);
+  box-shadow: none;
+}
+
+/* OTP device chooser and "try another way" list: Homepage's inset tiles. */
+.pf-v5-c-tile {
+  --pf-v5-c-tile--BackgroundColor: rgba(15, 23, 42, 0.2);
+  --pf-v5-c-tile--before--BorderColor: var(--sh-slate-600);
+  --pf-v5-c-tile--hover__title--Color: var(--sh-text-strong);
+  --pf-v5-c-tile--hover__icon--Color: var(--sh-text-strong);
+  --pf-v5-c-tile--focus__title--Color: var(--sh-text-strong);
+  --pf-v5-c-tile--focus__icon--Color: var(--sh-text-strong);
+  --pf-v5-c-tile--m-selected__title--Color: var(--sh-text-strong);
+  --pf-v5-c-tile--m-selected__icon--Color: var(--sh-accent-strong);
+  --pf-v5-c-tile--m-selected--after--BackgroundColor: var(--sh-accent-strong);
+  border-radius: var(--sh-radius);
+  overflow: hidden;
+}
+
+.pf-v5-c-tile::before {
+  border-radius: inherit;
+}
+
+/* OTP devices (two or more): full-width tiles, one under the other.
+ * keycloak.v2 sets them inline, so they overlap and differ in width. The
+ * selected one stays in place (PatternFly lifts it, which would close the
+ * gap above it); the green bar and icon mark it. */
+@supports selector(:has(*)) {
+  #kc-otp-login-form div:has(> .pf-v5-c-tile) {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  #kc-otp-login-form .pf-v5-c-tile {
+    width: 100%;
+    transform: none;
+  }
+}
+
+.select-auth-container {
+  --pf-v5-c-data-list--BorderTopColor: transparent;
+  --pf-v5-c-data-list__item--BorderBottomColor: transparent;
+  background: transparent;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.select-auth-container .pf-v5-c-data-list__item {
+  background: rgba(15, 23, 42, 0.2);
+  border-radius: var(--sh-radius);
+  transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.select-auth-container .pf-v5-c-data-list__item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* "Restart login" tooltip: below the button, inside the card (keycloak.v2
+ * puts it to the right, past the edge of a phone screen). */
+.kc-login-tooltip .kc-tooltip-text {
+  top: calc(100% + 0.5rem);
+  left: auto;
+  right: 0;
+  min-width: 0;
+  padding: 0.25rem 0.5rem;
+  background-color: var(--sh-slate-900);
+  border-radius: var(--sh-radius-sm);
+  color: var(--sh-text);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.kc-login-tooltip .kc-tooltip-text::after {
+  display: none;
+}
+
+.kc-login-tooltip:is(:hover, :focus-visible) .kc-tooltip-text {
+  visibility: visible;
+  opacity: 1;
+}
+
+/* Identity-provider buttons: keycloak.v2 picks the white icons of GitHub,
+ * Instagram, X and others only in its own dark mode, which this theme turns
+ * off (theme.properties), so the black ones are inverted. */
+#kc-social-providers img:is([src$="/github.svg"], [src$="/instagram.svg"], [src$="/twitter.svg"], [src$="/default.svg"]) {
+  filter: invert(1);
+}
+
+/* Bands under the form ("New user?", identity providers) */
+.pf-v5-c-login__main-footer-band {
+  --pf-v5-c-login__main-footer-band--BorderTopColor: rgba(255, 255, 255, 0.08);
+}
+
+hr {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Phones: a bit less padding. */
+@media (max-width: 575px) {
+  .pf-v5-c-login__main {
+    --pf-v5-c-login__main-header--PaddingTop: 1.25rem;
+    --pf-v5-c-login__main-header--PaddingRight: 1.25rem;
+    --pf-v5-c-login__main-header--PaddingLeft: 1.25rem;
+    --pf-v5-c-login__main-body--PaddingRight: 1.25rem;
+    --pf-v5-c-login__main-body--PaddingLeft: 1.25rem;
+    --pf-v5-c-login__main-body--PaddingBottom: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pf-v5-c-login * {
+    transition: none !important;
+  }
+}

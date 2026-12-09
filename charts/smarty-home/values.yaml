@@ -13,8 +13,39 @@ global:
   domain: YOUR_DOMAIN
   # LAN IP of the k3s node (host-networked apps and hostPorts live here)
   lanIP: YOUR_NODE_IP
+  # The LAN's own subnets, e.g. [192.168.1.0/24] (add the IPv6 one if the
+  # LAN has one). Set, they turn the LAN-only rules (global.lanDevices,
+  # Keycloak's admin console) into an allow-list: only clients from these
+  # subnets (plus vpn.subnets for devices with vpn: true) get through, and
+  # everyone else gets 403, so an accidental port forward or a second proxy
+  # in front of Traefik fails closed. Empty: those rules refuse only the pod
+  # network (and vpn.subnets, see there) and let every other address in.
+  # lanIP must be inside one of them; none may overlap the pod or service
+  # network. See "LAN devices > LAN-only or published" in the readme.
+  lanCIDRs: []
+  # Remote access through a VPN server on the router (OpenVPN, WireGuard or
+  # another), whose clients reach the LAN from their own subnet. The chart
+  # only needs that subnet: see "Away from home (VPN)" in the readme.
+  vpn:
+    # The VPN clients' subnets, e.g. [10.8.0.0/24]. LAN-only devices refuse
+    # them unless the device says vpn: true; Keycloak's admin console always
+    # refuses them. List every VPN subnet: without lanCIDRs, one left out
+    # counts as LAN. They must not overlap lanCIDRs, the pod network or the
+    # service network.
+    subnets: []
   # Cluster pod network, trusted for X-Forwarded-* headers (k3s default)
   podCIDR: 10.42.0.0/16
+  # Extra pod networks, added to podCIDR (which always counts) for the
+  # LAN-only rules (global.lanDevices, Keycloak's admin console), which
+  # refuse every pod network: everything from the Cloudflare Tunnel comes
+  # from the cloudflared pods. On a dual-stack cluster list the IPv6 one,
+  # e.g. ["2001:db8:42::/56"]. Traefik's forwardedHeaders
+  # (k3s.manageTraefik) and the apps' trusted proxies still use podCIDR only.
+  podCIDRs: []
+  # Cluster service network (k3s default). Only checked against lanCIDRs and
+  # vpn.subnets: a client subnet there would collide with the cluster's
+  # Service addresses.
+  serviceCIDR: 10.43.0.0/16
 
   # this determines if routes will be creates for the child services
   enableTraefikRoutes: true
@@ -35,6 +66,114 @@ global:
     # Keycloak realm (sso chart); Homepage's account/admin links follow it.
     # Set it before the first install: Keycloak imports the realm only once.
     realm: smarty-home
+    # Signing out (Homepage's Sign out, Frigate's logout button; see
+    # "Signing out" in the readme) ends the SSO login in this browser:
+    # oauth2-proxy ends the Keycloak session and clears its cookie, then
+    # Keycloak sends the browser to https://<returnTo>.<domain>/, which asks
+    # for the sign-in again. Only the household realm (realm above): the
+    # Keycloak admin console (realm master) stays signed in.
+    signOut:
+      # Subdomain to land on: Homepage's (homepage.route.subdomain). Keycloak
+      # returns only to addresses the oauth2-proxy client lists; the realm
+      # import and the sso-sync-sessions Job add this one.
+      returnTo: home
+      # Apps (their route.subdomain) that keep a login of their own in the
+      # browser, which signing out of the SSO doesn't end: Home Assistant's
+      # "Keep me logged in". Their routes answer a POST to
+      # /.smarty-home/forget with Clear-Site-Data: "storage" (only to
+      # signed-in requests; Home Assistant with route.ssoLogin also ends the
+      # logins it made for that user), and Homepage's Sign out asks each of
+      # them first, so the next person signing in on this browser doesn't
+      # get the previous one's login. It also clears the app's other
+      # settings kept in the browser. Not for Matter, whose dashboard keeps
+      # only its server's address there.
+      clearStorage:
+        - assistant
+  # Homepage as a sidebar (see "Homepage as a sidebar" in the readme): an
+  # app clicked on home.<domain> loads next to Homepage's list, in the same
+  # window. Links that can't be shown there (homepage.groups entries with
+  # embed: false, and the bookmarks) are grouped together and open in a new
+  # tab. The routes of the apps shown there (route.embed) then send a
+  # Content-Security-Policy that lets only Homepage (and the app itself)
+  # frame them. Needs homepage.enabled. Off: nothing changes.
+  sidebar:
+    enabled: false
+    # Traefik Middleware with that policy; the homepage app creates it.
+    middleware: homepage-frame
+  # Devices on the LAN outside the cluster (a router, a NAS, a media server)
+  # that Traefik serves as https://<subdomain>.<domain> with its certificate
+  # (the Let's Encrypt wildcard, k3s.letsencrypt), instead of links to raw
+  # addresses. Each one also gets an AdGuard DNS rewrite (on the LAN the name
+  # answers lanIP) and a Homepage link. Needs enableTraefikRoutes. See "LAN
+  # devices" in the readme. Fields:
+  #   subdomain    one DNS label of at most 59 characters, giving
+  #                <subdomain>.<domain>; the objects are named
+  #                lan-<subdomain>. Not an app's route.subdomain: the
+  #                certificate is *.<domain>, one level only.
+  #   address      the device's IPv4 address on the LAN (give it a DHCP
+  #                reservation). Not a name, a loopback, link-local or
+  #                multicast address, lanIP (the node itself) or a pod
+  #                address.
+  #   scheme       http (default) or https: how Traefik talks to the device.
+  #   port         default 80 for http, 443 for https.
+  #   insecureSkipVerify  https only: accept the device's self-signed
+  #                certificate (this device only). Or check it instead with
+  #                caCert (PEM of the device certificate or its CA) plus
+  #                serverName (a name in that certificate's SAN).
+  #   dialTimeout  how long Traefik waits to connect (default 5s); a device
+  #                that is off answers 502/504 after this.
+  #   lanOnly      default true: only LAN clients get through (with
+  #                lanCIDRs, only those subnets). Pod-network clients, which
+  #                includes everything from the Cloudflare Tunnel, get 403,
+  #                and the tunnel itself answers 404. Needs Traefik to see
+  #                the LAN clients' own addresses: on k3s,
+  #                k3s.manageTraefik: true; without it every LAN client gets
+  #                403 too. false publishes the device through the tunnel
+  #                too, which needs sso; read the readme first (Cloudflare's
+  #                terms on video, the 100 MB upload cap).
+  #   vpn          default false: VPN clients (vpn.subnets) get 403 (with
+  #                lanCIDRs, like every other client outside the LAN; a VPN
+  #                subnet left out of vpn.subnets gets in without lanCIDRs).
+  #                true lets them through as well (a media server, not admin
+  #                pages); needs vpn.subnets and lanOnly.
+  #   sso          default true: the Keycloak sign-in comes first, then the
+  #                device's own login. With global.sso.enabled: false a
+  #                device without sso has only its own login, and one that
+  #                says sso: true stops the render.
+  #   name, icon, description, group, path  the Homepage link. Defaults:
+  #                name = subdomain, icon = mdi-lan, description = the host
+  #                name, group = homepage.devicesGroup.
+  #   embed        sidebar mode: open next to Homepage (default false: a new
+  #                tab; most device pages refuse frames). It replaces the
+  #                device's own Content-Security-Policy and removes its
+  #                X-Frame-Options, which can weaken its protection against
+  #                script injection and clickjacking: keep it off for a
+  #                device with admin pages or a policy of its own.
+  #   monitor      optional up/down check from inside the cluster through the
+  #                Service, e.g. http://lan-media.{{ .Release.Namespace }}.svc:8096/
+  #                (the public name answers pods with 403 or the sign-in).
+  #   enabled      false leaves the entry out.
+  # insecureSkipVerify, lanOnly, vpn, sso, embed and enabled take true or
+  # false.
+  lanDevices: []
+  # - subdomain: router
+  #   name: Router
+  #   icon: router.png
+  #   address: 192.168.1.1
+  #   sso: false              # the router's own login only (LAN-only)
+  # - subdomain: nas
+  #   name: NAS
+  #   icon: synology-dsm.png
+  #   address: 192.168.1.20
+  #   scheme: https
+  #   port: 5001
+  #   insecureSkipVerify: true  # the NAS's self-signed certificate
+  # - subdomain: media
+  #   name: Media server
+  #   icon: jellyfin.png
+  #   address: 192.168.1.20
+  #   port: 8096
+  #   vpn: true               # also for VPN clients (vpn.subnets)
 
   # Where app config lives: "nfs" (configPath on the NFS server) or
   # "hostPath" (hostPath directory on the node).
@@ -61,28 +200,89 @@ global:
   PUID: 0
 
 # k3s only: configure k3s's bundled Traefik (HelmChartConfig in kube-system):
-# access logs for CrowdSec, the node's ports 80/443 (hostPort, which keeps
-# real client IPs), HTTP->HTTPS redirect, and X-Forwarded-* trusted only from
-# the pod network (cloudflared). Set it to true on k3s: without it, k3s's
-# stock Traefik sits behind ServiceLB, which hides LAN client addresses, and
-# CrowdSec gets no Traefik access logs. Off by default for other clusters.
+# access logs for CrowdSec (JSON), the node's ports 80/443 (hostPort, which
+# keeps real client IPs), HTTP->HTTPS redirect, and X-Forwarded-* trusted
+# only from the pod network (cloudflared). Set it to true on k3s: without it,
+# k3s's stock Traefik sits behind ServiceLB, which hides LAN client
+# addresses, and CrowdSec gets no Traefik access logs. Off by default for
+# other clusters.
 k3s:
   manageTraefik: false
   # Let's Encrypt wildcard certificate for *.<global.domain>, from Traefik's
   # own ACME client with a Cloudflare DNS-01 challenge (nothing is exposed to
   # the internet). It becomes Traefik's default certificate, so every route
-  # uses it. Needs a Cloudflare API token (Zone > DNS > Edit, this zone only):
-  #   kubectl -n kube-system create secret generic cloudflare-api-token --from-literal=token=<token>
+  # uses it. Needs a Cloudflare API token (Zone / DNS / Edit plus Zone / Zone
+  # / Read, this zone only), pasted at a hidden prompt so it stays out of the
+  # shell history and the process list (works in bash, zsh and fish):
+  #   bash -c 'read -rsp "Cloudflare API token: " t && echo && printf %s "$t" | kubectl -n kube-system create secret generic cloudflare-api-token --from-file=token=/dev/stdin'
   #   kubectl -n kube-system rollout restart deploy/traefik
+  # Or keep it in the repository's git-ignored .env (see .env.example) and
+  # run: bash tools/apply-env-secrets.sh
   # Without the Secret, Traefik keeps serving its self-signed certificate.
+  # See "Certificates" in the readme.
   letsencrypt:
     enabled: false
     tokenSecret: cloudflare-api-token
     # Let's Encrypt's staging CA (untrusted certificates, generous limits) for
     # trying the setup out.
     staging: false
-    # Optional ACME account contact.
+    # ACME account contact. Set it: while it is empty, Traefik registers a
+    # new Let's Encrypt account at every attempt (at most 10 per IP address
+    # in 3 hours).
     email: ""
+  # k3s's cluster DNS (CoreDNS): which resolvers it asks for names outside
+  # the cluster, through the ConfigMap kube-system/coredns-custom (k3s only;
+  # needs k3s v1.32.10, v1.33.6, v1.34.2 or later). Off: CoreDNS keeps the
+  # nameservers the node had when its pod started, often only the router,
+  # and every refusal from a single upstream reaches the pods as a failed
+  # lookup. On: internet names go to the upstreams below (CoreDNS tries the
+  # next when one fails); with adguard.privateResolvers set, the router's
+  # DHCP domains (adguard.localDomains) and the LAN's reverse lookups
+  # (global.lanCIDRs) go to AdGuard, so pods name LAN devices as the LAN
+  # does. CoreDNS picks the change up while running, in about a minute. See
+  # "Cluster DNS" in the readme.
+  clusterDNS:
+    enabled: false
+    # IP addresses only, outside the cluster. Public resolvers rather than
+    # AdGuard: its blocklists change daily, and a newly blocked name would
+    # silently break an app's cloud connection.
+    upstreams:
+      - 1.1.1.1
+      - 9.9.9.9
+  # CrowdSec's bouncer plugin in Traefik: every HTTPS route answers 403 to
+  # the addresses CrowdSec bans, its community blocklist included. A client
+  # behind the Cloudflare Tunnel is judged by the address Cloudflare reports,
+  # never by one it sends; house devices that come through the tunnel too
+  # (DNS over HTTPS, iCloud Private Relay...) are judged by the house's
+  # public address. Clients reaching Traefik directly from clientTrustedIPs
+  # (the LAN, VPN) are never blocked. While CrowdSec is down Traefik keeps
+  # serving, with the bans it already has. The plugin ships with the chart
+  # (files/crowdsec-bouncer-plugin), so Traefik never downloads it. Needs
+  # manageTraefik and crowdsec.enabled. Turning it on or off, or changing a
+  # setting below, restarts Traefik: every app is unreachable for about a
+  # second on the LAN and 10-20 s through the tunnel, and turning it off
+  # adds 5-10 s of 404s before that. Off by default: it needs k3s, and it
+  # starts blocking thousands of addresses on every route. See "Blocking
+  # banned IPs" in the readme.
+  crowdsecBouncer:
+    enabled: false
+    # How often, in seconds, Traefik fetches new and lifted bans from
+    # CrowdSec (a whole number, 1 or more).
+    updateIntervalSeconds: 30
+    # Client addresses and CIDRs never blocked, whatever CrowdSec decides
+    # (bans added by hand included), checked against the address the bouncer
+    # settles on: a direct client's own, or for the tunnel the one Cloudflare
+    # reports (for house devices using the tunnel, the house's public
+    # address, not in this list). The private ranges: the LAN, VPN clients
+    # that reach it with a private address, and the pods. Keep the LAN
+    # (global.lanCIDRs) and the VPN subnets (global.vpn.subnets) in it if you
+    # narrow it.
+    clientTrustedIPs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - fc00::/7
+      - fe80::/10
 
 #######################################
 # Service config - NFS optional mount #
@@ -170,7 +370,7 @@ crowdsec:
         podName: traefik-*
         program: traefik
         poll_without_inotify: true
-    # Router log over syslog (ASUS: Administration > System > Remote Log Server)
+    # Router log over syslog (the router's remote log server setting, UDP 514)
     additionalAcquisition:
       - source: syslog
         listen_addr: 0.0.0.0
@@ -191,12 +391,23 @@ crowdsec:
           targetPort: 514
           protocol: UDP
   lapi:
+    # A list: setting crowdsec.lapi.env in your own values replaces all of
+    # it, so copy both entries.
     env:
       - name: NTFY_TOKEN
         valueFrom:
           secretKeyRef:
             name: ntfy-credentials
             key: token-crowdsec
+      # Registers the bouncer "traefik" (k3s.crowdsecBouncer) at start with
+      # the key the chart generates (templates/crowdsec-bouncer-key.yaml).
+      # Optional, so the LAPI never waits for it.
+      - name: BOUNCER_KEY_traefik
+        valueFrom:
+          secretKeyRef:
+            name: crowdsec-bouncer-key
+            key: key
+            optional: true
   config:
     parsers:
       s01-parse:
@@ -255,9 +466,11 @@ crowdsec:
     # Replaces CrowdSec's default profiles. Only attacks on the apps (HA login
     # brute force, HTTP probing through Traefik) push to the phone; the
     # internet background scanning seen in the router log is recorded quietly.
-    # No bouncer is installed, so ban decisions are recorded (cscli decisions
-    # list) but not enforced; add one (e.g. Traefik's CrowdSec bouncer plugin)
-    # to block.
+    # Ban decisions (cscli decisions list) are enforced by Traefik's bouncer
+    # when k3s.crowdsecBouncer is on: 403 on every HTTPS route, the silent
+    # ones too, never for clients reaching Traefik directly on the LAN. It
+    # blocks single addresses only, so Range bans (default_range_remediation)
+    # stay records. Without the bouncer nothing is blocked.
     profiles.yaml: |
       name: app_attack_notify
       filters:

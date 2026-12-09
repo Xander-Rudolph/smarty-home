@@ -1,0 +1,21 @@
+{{- $sidebar := .Values.global.sidebar | default dict }}
+{{- if and $sidebar.enabled .Values.global.enableTraefikRoutes }}
+# Sidebar mode: the routes with route.embed run this after their other
+# middlewares (smarty.route). Only the app itself and Homepage may then show
+# the app in a frame. Traefik replaces the app's own Content-Security-Policy
+# with this one, so routes leave it off where the app sends its own
+# (route.ownCspPaths). It also drops X-Frame-Options, which can't name
+# another origin (Home Assistant sends SAMEORIGIN); browsers that know
+# frame-ancestors ignore that header anyway. Keycloak's route never gets it.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: {{ $sidebar.middleware }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  headers:
+    customResponseHeaders:
+      Content-Security-Policy: {{ printf "frame-ancestors 'self' https://%s" (include "smarty.host" .) | quote }}
+      X-Frame-Options: ""
+{{- end }}

@@ -1,0 +1,165 @@
+{{- /*
+LAN devices outside the cluster (global.lanDevices), served by Traefik as
+https://<subdomain>.<global.domain> with its default certificate (the Let's
+Encrypt wildcard with k3s.letsencrypt). Per device, all named lan-<subdomain>:
+  - a Service without a selector, plus an EndpointSlice the chart writes with
+    the device's address (Traefik 3 reads EndpointSlices; the port names must
+    match). In the cluster, <scheme>://lan-<subdomain>.<namespace>.svc:<port>
+    reaches the device directly, without Traefik, the SSO or the LAN-only rule.
+  - a ServersTransport: a short dial timeout and, for https devices, how
+    Traefik checks the device's certificate (this device only).
+  - an IngressRoute. With sso the Keycloak sign-in comes first. With lanOnly
+    (the default) only LAN clients get through (smarty.lanOnlyMatch): with
+    global.lanCIDRs only those subnets (plus global.vpn.subnets for a device
+    with vpn: true), without it everyone but the pod network (where
+    everything from the Cloudflare Tunnel comes from) and, unless vpn: true,
+    the VPN subnets. Never the pod network. The main rule matches only the
+    clients let in, so anything else going wrong fails closed (404), and a
+    second rule answers everyone else 403, as sso-admin-lan-only does for
+    Keycloak. That rule's backend is Traefik's noop@internal, not the
+    device, so no change to its Middleware can ever let a refused client
+    through to the device (or past the SSO).
+Traefik passes the browser's Host header on unchanged (passHostHeader), which
+device pages such as a router's check against the Referer: don't add header
+rewrites here. No health checks: nothing contacts a device until someone
+opens its page.
+*/ -}}
+{{- if .Values.global.enableTraefikRoutes }}
+{{- $devices := include "smarty.lanDevices" . | fromJsonArray }}
+{{- $apps := include "smarty.appSubdomains" . | fromJsonArray }}
+{{- $sidebar := .Values.global.sidebar | default dict }}
+{{- range $devices }}
+{{- if has .subdomain $apps }}
+{{- fail (printf "global.lanDevices: subdomain %q is already an app's route.subdomain" .subdomain) }}
+{{- end }}
+{{- end }}
+{{- if $devices }}
+# Deny-all for the LAN-only rules below: it allows only the loopback address,
+# which never reaches Traefik's entry points, so every request gets 403.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: lan-only-deny
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  ipAllowList:
+    sourceRange:
+      - 127.0.0.1/32
+{{- range $d := $devices }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $d.object }}
+  labels:
+    {{- include "smarty.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: {{ $d.scheme }}
+      port: {{ $d.port }}
+      targetPort: {{ $d.port }}
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: {{ $d.object }}
+  labels:
+    {{- include "smarty.labels" $ | nindent 4 }}
+    kubernetes.io/service-name: {{ $d.object }}
+    # Not the control plane's value, so its controllers leave the slice alone.
+    endpointslice.kubernetes.io/managed-by: smarty-home
+addressType: IPv4
+ports:
+  # The Service port's name: Traefik ignores a slice port of another name.
+  - name: {{ $d.scheme }}
+    port: {{ $d.port }}
+    protocol: TCP
+endpoints:
+  - addresses:
+      - {{ $d.address | quote }}
+    conditions:
+      ready: true
+{{- if $d.caCert }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $d.object }}-ca
+  labels:
+    {{- include "smarty.labels" $ | nindent 4 }}
+data:
+  ca.crt: |
+    {{- $d.caCert | trim | nindent 4 }}
+{{- end }}
+---
+apiVersion: {{ $.Values.global.traefik.apiVersion }}
+kind: ServersTransport
+metadata:
+  name: {{ $d.object }}
+  labels:
+    {{- include "smarty.labels" $ | nindent 4 }}
+spec:
+  forwardingTimeouts:
+    # A device that is off answers 502/504 after this.
+    dialTimeout: {{ $d.dialTimeout }}
+  {{- if eq $d.scheme "https" }}
+  {{- if $d.insecureSkipVerify }}
+  # The device's own (self-signed) certificate is not checked; only this
+  # device's route uses this transport.
+  insecureSkipVerify: true
+  {{- end }}
+  {{- with $d.serverName }}
+  serverName: {{ . | quote }}
+  {{- end }}
+  {{- if $d.caCert }}
+  rootCAs:
+    - configMap: {{ $d.object }}-ca
+  {{- end }}
+  {{- end }}
+---
+{{- $mw := list }}
+{{- if $d.sso }}{{ $mw = append $mw $.Values.global.sso.middleware }}{{ end }}
+{{- if and $sidebar.enabled $d.embed }}{{ $mw = append $mw $sidebar.middleware }}{{ end }}
+{{- $lan := include "smarty.lanOnlyMatch" (dict "ctx" $ "vpn" $d.vpn) | fromJson }}
+apiVersion: {{ $.Values.global.traefik.apiVersion }}
+kind: IngressRoute
+metadata:
+  name: {{ $d.object }}
+  labels:
+    {{- include "smarty.labels" $ | nindent 4 }}
+spec:
+  {{- include "smarty.routeEntry" $ | nindent 2 }}
+  routes:
+    - match: Host(`{{ $d.host }}`){{ if $d.lanOnly }} && {{ $lan.allow }}{{ end }}
+      kind: Rule
+      {{- with $mw }}
+      middlewares:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      services:
+        - name: {{ $d.object }}
+          port: {{ $d.port }}
+          scheme: {{ $d.scheme }}
+          serversTransport: {{ $d.object }}
+    {{- if $d.lanOnly }}
+    # LAN only: 403 for everyone the rule above leaves out, the pod network
+    # (which includes the tunnel) among them.
+    - match: Host(`{{ $d.host }}`) && {{ $lan.deny }}
+      kind: Rule
+      # Ahead of every other route on this host, whatever their length.
+      priority: 10000
+      middlewares:
+        - name: lan-only-deny
+      # Never reached (the Middleware answers first), and nothing behind it.
+      services:
+        - name: noop@internal
+          kind: TraefikService
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

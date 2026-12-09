@@ -2,16 +2,104 @@
 Homepage config files. Built as data and written with toYaml, so Homepage's
 own {{HOMEPAGE_VAR_*}} placeholders (filled from env at runtime) pass through
 Helm untouched.
+
+Sidebar mode (global.sidebar.enabled): links target the frame that custom.js
+adds next to the page ($frame). Links that can't be shown there (apps without
+embed: true, and the bookmarks unless they say embed: true) open in a new tab
+and are gathered, as services, in one last group (sidebar.newTabGroup).
+Bookmarks with embed: true become services in a group of their bookmark
+group's name. Without the sidebar the files are as before.
 */ -}}
 {{- $ns := .Release.Namespace -}}
 {{- $haToken := lookup "v1" "Secret" $ns .Values.homeassistantTokenSecret -}}
-{{- $groups := list -}}
+{{- $sidebar := (.Values.global.sidebar | default dict).enabled -}}
+{{- $sb := .Values.sidebar | default dict -}}
+{{- $frame := "smarty-home-app" -}}
+{{- /* Sidebar mode: bookmarks first, so that embed: true ones can join a
+       service group of the same name. */ -}}
+{{- $bookmarks := .Values.bookmarks -}}
+{{- $newTabBookmarks := list -}}
+{{- $embedGroups := dict -}}
+{{- $embedOrder := list -}}
+{{- if $sidebar }}
+{{- $bookmarks = list -}}
+{{- range .Values.bookmarks }}
+{{- range $groupName, $entries := . }}
+{{- range $entries }}
+{{- range $name, $props := . }}
+{{- /* Homepage reads the first map of the list under the name. */ -}}
+{{- $b := $props -}}
+{{- if kindIs "slice" $props }}{{ $b = first $props }}{{ end }}
+{{- $b = $b | default dict -}}
+{{- $svc := dict "href" $b.href -}}
+{{- with $b.icon }}{{ $_ := set $svc "icon" . }}{{ end }}
+{{- /* A bookmark shows its host name when it has no description. Taken
+       with a regex, not urlParse, which fails the render on an address it
+       can't parse (a {{HOMEPAGE_VAR_*}} host, a bad %-escape): such a host
+       is kept as written, and Homepage fills the placeholder at runtime. */ -}}
+{{- $desc := $b.description -}}
+{{- $hostRe := "^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^@/?#]*@)?(\\[[^\\]/?#]*\\]|[^:/?#@]+)(?::[^/?#]*)?(?:[/?#].*)?$" -}}
+{{- if and (not $desc) (regexMatch $hostRe (toString ($b.href | default ""))) }}
+{{- $desc = regexReplaceAll $hostRe (toString $b.href) "${1}" }}
+{{- end }}
+{{- with $desc }}{{ $_ := set $svc "description" . }}{{ end }}
+{{- with $b.id }}{{ $_ := set $svc "id" . }}{{ end }}
+{{- if $b.embed }}
+{{- with $b.target }}{{ $_ := set $svc "target" . }}{{ end }}
+{{- if not (hasKey $embedGroups $groupName) }}
+{{- $embedOrder = append $embedOrder $groupName }}
+{{- end }}
+{{- $_ := set $embedGroups $groupName (append (get $embedGroups $groupName | default list) (dict $name $svc)) }}
+{{- else }}
+{{- $_ := set $svc "target" ($b.target | default "_blank") }}
+{{- $newTabBookmarks = append $newTabBookmarks (dict $name $svc) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* LAN devices (global.lanDevices) as apps linking to
+       https://<subdomain>.<domain>, in their group (devicesGroup unless they
+       name another), after that group's own apps; a group that isn't in
+       .Values.groups comes after those. With the sidebar, a device without
+       embed: true goes to the new-tab group like any such app. */ -}}
+{{- $devGroups := dict -}}
+{{- $devOrder := list -}}
+{{- if .Values.global.enableTraefikRoutes }}
+{{- range include "smarty.lanDevices" . | fromJsonArray }}
+{{- $app := dict "name" .name "icon" .icon "description" .description "subdomain" .subdomain "path" .path "embed" .embed -}}
+{{- with .monitor }}{{ $_ := set $app "monitor" . }}{{ end }}
+{{- $grp := .group | default $.Values.devicesGroup -}}
+{{- if not (hasKey $devGroups $grp) }}{{ $devOrder = append $devOrder $grp }}{{ end }}
+{{- $_ := set $devGroups $grp (append (get $devGroups $grp | default list) $app) }}
+{{- end }}
+{{- end }}
+{{- $groupsIn := list -}}
 {{- range .Values.groups }}
+{{- $g := deepCopy . -}}
+{{- if hasKey $devGroups $g.name }}
+{{- $_ := set $g "apps" (concat ($g.apps | default list) (get $devGroups $g.name)) }}
+{{- $_ := unset $devGroups $g.name }}
+{{- end }}
+{{- $groupsIn = append $groupsIn $g -}}
+{{- end }}
+{{- range $devOrder }}
+{{- if hasKey $devGroups . }}
+{{- $groupsIn = append $groupsIn (dict "name" . "apps" (get $devGroups .)) }}
+{{- end }}
+{{- end }}
+{{- $groups := list -}}
+{{- $layout := list -}}
+{{- $newTab := list -}}
+{{- range $groupsIn }}
 {{- $items := list -}}
 {{- range .apps }}
 {{- $svc := dict "icon" .icon "description" .description -}}
 {{- if .subdomain }}
 {{- $_ := set $svc "href" (printf "https://%s.%s%s" .subdomain $.Values.global.domain (tpl (.path | default "") $)) }}
+{{- else if .href }}
+{{- $_ := set $svc "href" (tpl .href $) }}
 {{- end }}
 {{- with .monitor }}{{ $_ := set $svc "siteMonitor" (tpl . $) }}{{ end }}
 {{- with .app }}
@@ -28,9 +116,45 @@ Helm untouched.
 {{- else if and (eq (.widget | default "") "homeassistant") $haToken }}
 {{- $_ := set $svc "widget" (dict "type" "homeassistant" "url" "http://homeassist:8123" "key" "{{HOMEPAGE_VAR_HOMEASSISTANT_TOKEN}}") }}
 {{- end }}
+{{- if and $sidebar $svc.href (not .embed) }}
+{{- $_ := set $svc "target" "_blank" }}
+{{- $newTab = append $newTab (dict .name $svc) }}
+{{- else }}
 {{- $items = append $items (dict .name $svc) }}
 {{- end }}
+{{- end }}
+{{- if hasKey $embedGroups .name }}
+{{- $items = concat $items (get $embedGroups .name) }}
+{{- $_ := unset $embedGroups .name }}
+{{- end }}
+{{- /* In sidebar mode a group whose links all moved to the new-tab group goes. */ -}}
+{{- if or $items (not $sidebar) }}
 {{- $groups = append $groups (dict .name $items) }}
+{{- $layout = append $layout .name }}
+{{- end }}
+{{- end }}
+{{- range $embedOrder }}
+{{- if hasKey $embedGroups . }}
+{{- $groups = append $groups (dict . (get $embedGroups .)) }}
+{{- $layout = append $layout . }}
+{{- end }}
+{{- end }}
+{{- /* Links that open in the frame, for custom.js: name -> address. */ -}}
+{{- $apps := dict -}}
+{{- range $groups }}
+{{- range $list := . }}
+{{- range $list }}
+{{- range $name, $svc := . }}
+{{- if and $sidebar $svc.href (not $svc.target) }}
+{{- $_ := set $apps $name $svc.href }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $newTab = concat $newTab $newTabBookmarks -}}
+{{- if $newTab }}
+{{- $groups = append $groups (dict $sb.newTabGroup $newTab) }}
 {{- end }}
 {{- $settings := dict
   "title" .Values.title
@@ -40,6 +164,9 @@ Helm untouched.
   "statusStyle" "dot"
   "hideVersion" true
 -}}
+{{- if $sidebar }}
+{{- $_ := set $settings "target" $frame }}
+{{- end }}
 {{- $widgets := list
   (dict "kubernetes" (dict
     "cluster" (dict "show" true "cpu" true "memory" true "showLabel" true "label" "cluster")
@@ -58,19 +185,79 @@ data:
     # Written by hand: a Helm dict would sort the groups alphabetically, and
     # Homepage shows them in layout order.
     layout:
-    {{- range .Values.groups }}
-      {{ .name | quote }}:
+    {{- range $layout }}
+      {{ . | quote }}:
         style: row
         columns: 3
+    {{- end }}
+    {{- if $newTab }}
+      {{ $sb.newTabGroup | quote }}:
+        style: row
+        columns: 3
+        icon: mdi-open-in-new
     {{- end }}
   services.yaml: |
     {{- toYaml $groups | nindent 4 }}
   widgets.yaml: |
     {{- toYaml $widgets | nindent 4 }}
   bookmarks.yaml: |
-    {{- toYaml .Values.bookmarks | nindent 4 }}
+    {{- toYaml $bookmarks | nindent 4 }}
   kubernetes.yaml: |
     mode: cluster
   docker.yaml: ""
+  {{- $account := include "homepage.account" . }}
+  {{- if or $sidebar $account }}
+  {{- $width := "" }}
+  {{- $js := dict }}
+  {{- if $sidebar }}
+  {{- $width = toString $sb.width }}
+  {{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?(rem|em|px|vw|%)$" $width) }}
+  {{- fail (printf "homepage.sidebar.width %q must be a CSS length such as 20rem or 320px" $width) }}
+  {{- end }}
+  {{- $js = dict
+    "frame" $frame
+    "apps" $apps
+    "newTab" $sb.newTabGroup
+    "widgets" (not (not $sb.widgets))
+    "loadTimeout" (int ($sb.loadTimeout | default 20))
+    "allow" ($sb.allow | default "")
+    "probe" (not (not (and .Values.route.sso .Values.global.sso.enabled)))
+  }}
+  {{- end }}
+  {{- $acc := dict }}
+  {{- if $account }}
+  {{- $forget := list }}
+  {{- range (.Values.global.sso.signOut | default dict).clearStorage }}
+  {{- $forget = append $forget (printf "https://%s.%s%s" . $.Values.global.domain (include "smarty.forgetPath" $)) }}
+  {{- end }}
+  {{- $acc = dict
+    "userinfo" "/oauth2/userinfo"
+    "signOut" (include "smarty.signOutUrl" .)
+    "forget" $forget
+  }}
+  {{- end }}
+  # Sidebar mode (global.sidebar.enabled): files/sidebar.css and sidebar.js.
+  # Behind the SSO (account.enabled): files/account.css and account.js.
+  custom.css: |
+    {{- if $sidebar }}
+    :root {
+      --sh-width: {{ $width }};
+    }
+    {{- .Files.Get "files/sidebar.css" | nindent 4 }}
+    {{- end }}
+    {{- if $account }}
+    {{- .Files.Get "files/account.css" | nindent 4 }}
+    {{- end }}
+  custom.js: |
+    {{- if $sidebar }}
+    window.smartyHomeSidebar = {{ toJson $js }};
+    {{- .Files.Get "files/sidebar.js" | nindent 4 }}
+    {{- end }}
+    {{- if $account }}
+    window.smartyHomeAccount = {{ toJson $acc }};
+    {{- .Files.Get "files/account.js" | nindent 4 }}
+    {{- end }}
+  {{- else }}
   custom.css: ""
   custom.js: ""
+  {{- end }}

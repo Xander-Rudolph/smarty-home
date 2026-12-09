@@ -1,13 +1,22 @@
 {{- $kc := .Values.keycloak -}}
 {{- $sess := include "sso.session" . | fromJson -}}
-# Sets the realm's SSO session timeouts (session.idleTimeout, maxLifespan)
-# after every upgrade. Keycloak imports realm.yaml only when the realm does
-# not exist yet, so this is how changes reach an existing realm. Uses the
-# Admin CLI as the bootstrap admin (sso.keycloak.adminUser) and changes
-# nothing else in the realm. Not run on install: the import gives a new
-# realm the values, and on a first install the Job could wait for image
-# pulls past Helm's hook timeout and fail the install. After a reinstall
-# over existing Keycloak data, one helm upgrade applies them.
+# Sets the realm's SSO session timeouts (session.idleTimeout, maxLifespan),
+# remember-me (on, with the same timeouts, so Keycloak's own login outlasts
+# a browser restart like oauth2-proxy's cookie) and login theme
+# (keycloak.loginTheme), gives the initial user
+# (initialUser.username) the realm's default roles if it lacks them (step
+# 3b, for "My account"), lets the oauth2-proxy client return to Homepage
+# after signing out (step 3c, global.sso.signOut.returnTo), and sets the
+# master realm's login theme (the admin console's sign-in,
+# keycloak.loginThemeMaster), after every upgrade.
+# Keycloak imports realm.yaml only when the realm does not exist yet, and
+# never imports master, so this is how changes reach existing realms. Uses
+# the Admin CLI as the bootstrap admin (sso.keycloak.adminUser) and changes
+# nothing else. Not run on install: the import gives a new realm
+# the values, and on a first install the Job could wait for image pulls past
+# Helm's hook timeout and fail the install. After a reinstall over existing
+# Keycloak data, one helm upgrade applies them; master gets its login theme
+# at the first upgrade.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -22,7 +31,7 @@ metadata:
 spec:
   backoffLimit: 0
   # Helm waits up to 5 minutes (--timeout) for the Job; the script stops
-  # waiting for Keycloak after 2 and ends within about 3.5. Both clocks also
+  # waiting for Keycloak after 2 and ends within about 4. Both clocks also
   # count time the pod waits for its image, so an upgrade that pulls a new
   # Keycloak image behind other large ones can be reported as failed though
   # everything else was applied: run it again (the images are then there).
@@ -68,6 +77,22 @@ spec:
               value: {{ int $sess.idle | quote }}
             - name: MAX
               value: {{ int $sess.max | quote }}
+            # Login themes wanted for the realm and for master: the chart's
+            # theme, or "" for Keycloak's stock theme.
+            - name: CHART_THEME
+              value: {{ include "sso.themeName" . | quote }}
+            - name: LOGIN_THEME
+              value: {{ include "sso.loginTheme" . | quote }}
+            - name: MASTER_THEME
+              value: {{ include "sso.masterLoginTheme" . | quote }}
+            # The user the realm import creates; step 3b gives it the realm's
+            # default roles if it lacks them.
+            - name: INITIAL_USER
+              value: {{ .Values.initialUser.username | quote }}
+            # Where signing out ends (smarty.signOutUrl); step 3c lets the
+            # oauth2-proxy client return there.
+            - name: RETURN_URL
+              value: {{ include "smarty.signOutReturnUrl" . | quote }}
           # Exits 0 on every problem the script sees (logged), so only a
           # timeout (see activeDeadlineSeconds) fails the release. Read it
           # with kubectl logs job/{{ include "smarty.fullname" . }}-sync-sessions.
@@ -85,10 +110,38 @@ spec:
                 case $rc in 124) echo "kcadm.sh timed out after 20 s" >&2 ;; 137) echo "kcadm.sh was killed (timed out after 25 s, or out of memory)" >&2 ;; esac
                 return $rc
               }
+              # How a theme is shown in the log ("" = Keycloak's stock theme).
+              name() { printf '%s' "${1:-"(Keycloak's default)"}"; }
+              # What to pick under Realm settings > Themes > Login theme.
+              want() { printf '%s' "${1:-"none (Keycloak's default) if it is $CHART_THEME"}"; }
+              hint() {
+                echo "WARNING: realm $REALM not updated; if needed, set in the admin console: Realm settings > Sessions: SSO Session Idle ${IDLE}s, SSO Session Max ${MAX}s, SSO Session Idle Remember Me ${IDLE}s, SSO Session Max Remember Me ${MAX}s; Realm settings > Login: Remember me on; Realm settings > Themes: Login theme $(want "$LOGIN_THEME")"
+              }
+              # Steps 3b and 3c, when the realm couldn't be read at all.
+              hint_more() {
+                [ -z "$INITIAL_USER" ] || echo "WARNING: default roles of $INITIAL_USER not checked; if My account shows \"Something went wrong\" for it, assign it the role default-roles-${REALM,,} in the admin console (realm $REALM > Users > $INITIAL_USER > Role mapping > Assign role)"
+                echo "WARNING: sign-out return address not checked; if signing out ends on Keycloak's \"Invalid redirect uri\" page, add $RETURN_URL in the admin console (realm $REALM > Clients > oauth2-proxy > Valid post logout redirect URIs)"
+              }
               skip() {
                 echo "WARNING: $*"
-                echo "WARNING: session timeouts not applied to realm $REALM; set them in the admin console (Realm settings > Sessions: SSO Session Idle ${IDLE}s, SSO Session Max ${MAX}s)"
+                hint
+                hint_more
+                echo "WARNING: realm master not updated either (Login theme $(want "$MASTER_THEME"))"
                 exit 0
+              }
+              # Sets NEW to the login theme a realm whose theme is $1 should
+              # get, or to "-" for no change. The chart's theme is set when
+              # wanted ($2), replacing any other. When it isn't, only the
+              # chart's own theme is reset (to Keycloak's stock theme, ""), so
+              # a realm never names a theme that isn't mounted, and a theme
+              # picked in the admin console stays.
+              plan_theme() {
+                NEW=-
+                if [ -n "$2" ]; then
+                  [ "$1" = "$2" ] || NEW=$2
+                elif [ "$1" = "$CHART_THEME" ]; then
+                  NEW=
+                fi
               }
               login() { kc config credentials --server "$SERVER" --realm master --user "$ADMIN_USER" 2>&1; }
               # A refused login is not retried.
@@ -108,30 +161,146 @@ spec:
               done
               # 2. Read the current values (Keycloak may still be starting).
               #    403 (no admin rights) is not retried. 401 means Keycloak
-              #    rejected the token (its session was ended, or the user changed, after the login):
-              #    log in again and retry.
-              until cur=$(kc get "realms/$REALM" --fields ssoSessionIdleTimeout,ssoSessionMaxLifespan 2>&1); do
+              #    rejected the token (its session was ended, or the user
+              #    changed, after the login): log in again and retry. Other
+              #    errors (e.g. no such realm) are retried until the time is
+              #    up; then this realm is left out, but master (step 4),
+              #    which doesn't depend on it, is still done.
+              realm_read=yes
+              until cur=$(kc get "realms/$REALM" --fields 'ssoSessionIdleTimeout,ssoSessionMaxLifespan,rememberMe,ssoSessionIdleTimeoutRememberMe,ssoSessionMaxLifespanRememberMe,loginTheme,defaultRole(name)' 2>&1); do
                 case "$cur" in
                   *"HTTP 403"*)
                     skip "$ADMIN_USER may not view realm $REALM: $cur. Point sso.keycloak.adminUser and the keycloak-admin-password key of Secret {{ .Values.credentials.secretName }} at a master realm admin" ;;
                   *"HTTP 401"*)
                     out=$(login) || refused "$out" ;;
                 esac
-                [ "$SECONDS" -lt "$end" ] || skip "could not read realm $REALM: $cur"
+                if [ "$SECONDS" -ge "$end" ]; then
+                  echo "WARNING: could not read realm $REALM: $cur"
+                  hint
+                  hint_more
+                  realm_read=no
+                  break
+                fi
                 sleep 5
               done
-              cur=$(printf '%s' "$cur" | tr -d ' \n')
-              idle=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionIdleTimeout":\([0-9]*\).*/\1/p')
-              max=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionMaxLifespan":\([0-9]*\).*/\1/p')
-              if [ "$idle" = "$IDLE" ] && [ "$max" = "$MAX" ]; then
-                echo "unchanged: realm $REALM SSO session idle ${IDLE}s, max ${MAX}s"
-                exit 0
+              if [ "$realm_read" = yes ]; then
+                cur=$(printf '%s' "$cur" | tr -d ' \n')
+                idle=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionIdleTimeout":\([0-9]*\).*/\1/p')
+                max=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionMaxLifespan":\([0-9]*\).*/\1/p')
+                # Remember me: Keycloak's own login cookie (KEYCLOAK_IDENTITY,
+                # which My account uses) then lasts like oauth2-proxy's
+                # instead of ending with the browser. Keycloak uses the
+                # longer of each pair of timeouts for such a session, so
+                # equal ones change nothing else.
+                rem=$(printf '%s' "$cur" | sed -n 's/.*"rememberMe":\([a-z]*\).*/\1/p')
+                ridle=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionIdleTimeoutRememberMe":\([0-9]*\).*/\1/p')
+                rmax=$(printf '%s' "$cur" | sed -n 's/.*"ssoSessionMaxLifespanRememberMe":\([0-9]*\).*/\1/p')
+                # Absent ({}) or "" when the realm uses Keycloak's stock theme.
+                theme=$(printf '%s' "$cur" | sed -n 's/.*"loginTheme":"\([^"]*\)".*/\1/p')
+                # 3. Set only what differs, in one update; the CLI merges it
+                #    into the realm. A -s value in JSON quotes is a string,
+                #    so loginTheme="" clears it (a bare empty value is
+                #    ignored).
+                args=()
+                did=""
+                if [ "$idle" != "$IDLE" ] || [ "$max" != "$MAX" ]; then
+                  args+=(-s "ssoSessionIdleTimeout=$IDLE" -s "ssoSessionMaxLifespan=$MAX")
+                  did="SSO session idle ${idle:-?}s -> ${IDLE}s, max ${max:-?}s -> ${MAX}s"
+                fi
+                if [ "$rem" != true ] || [ "$ridle" != "$IDLE" ] || [ "$rmax" != "$MAX" ]; then
+                  args+=(-s rememberMe=true -s "ssoSessionIdleTimeoutRememberMe=$IDLE" -s "ssoSessionMaxLifespanRememberMe=$MAX")
+                  did="${did:+$did, }remember me ${rem:-?} -> true (idle ${ridle:-?}s -> ${IDLE}s, max ${rmax:-?}s -> ${MAX}s)"
+                fi
+                plan_theme "$theme" "$LOGIN_THEME"
+                if [ "$NEW" != "-" ]; then
+                  args+=(-s "loginTheme=\"$NEW\"")
+                  did="${did:+$did, }login theme $(name "$theme") -> $(name "$NEW")"
+                fi
+                if [ ${#args[@]} -eq 0 ]; then
+                  echo "unchanged: realm $REALM SSO session idle ${IDLE}s, max ${MAX}s, remember me on, login theme $(name "$theme")"
+                elif out=$(kc update "realms/$REALM" "${args[@]}" 2>&1); then
+                  echo "updated: realm $REALM $did"
+                else
+                  echo "WARNING: could not update realm $REALM: $out"
+                  hint
+                fi
+                # 3b. The realm import creates the initial user without the
+                #     realm's default roles (an imported user gets only the
+                #     roles it lists; charts before 0.3.0 listed none), and
+                #     the account console ("My account") fails for a user
+                #     without them. Give them to that user only, and only if
+                #     it lacks them: users created in the admin console get
+                #     them anyway, and one without them was changed on
+                #     purpose. They hold no admin rights (offline_access,
+                #     uma_authorization, account: view-profile and
+                #     manage-account). Master is never touched here.
+                droles=$(printf '%s' "$cur" | sed -n 's/.*"defaultRole":{[^}]*"name":"\([^"]*\)".*/\1/p')
+                rhint="if My account shows \"Something went wrong\" for $INITIAL_USER, assign it the role ${droles:-default-roles-<realm>} in the admin console (realm $REALM > Users > $INITIAL_USER > Role mapping > Assign role)"
+                if [ -z "$INITIAL_USER" ]; then
+                  :
+                elif [ "$SECONDS" -ge 170 ]; then
+                  echo "WARNING: no time left to check the default roles of $INITIAL_USER; run the upgrade again, or $rhint"
+                elif [ -z "$droles" ]; then
+                  echo "WARNING: realm $REALM names no default role; $rhint"
+                elif ! have=$(kc get-roles -r "$REALM" --uusername "$INITIAL_USER" --effective 2>&1); then
+                  case "$have" in
+                    *"not found"*) echo "unchanged: realm $REALM has no user $INITIAL_USER (renamed or deleted), default roles not checked" ;;
+                    *) echo "WARNING: could not read the roles of $INITIAL_USER in realm $REALM: $have; $rhint" ;;
+                  esac
+                elif printf '%s' "$have" | tr -d ' \n' | grep -qF "\"name\":\"$droles\""; then
+                  echo "unchanged: $INITIAL_USER has realm $REALM's default roles ($droles)"
+                elif out=$(kc add-roles -r "$REALM" --uusername "$INITIAL_USER" --rolename "$droles" 2>&1); then
+                  echo "updated: gave $INITIAL_USER realm $REALM's default roles ($droles), which My account needs"
+                else
+                  echo "WARNING: could not give $INITIAL_USER the role $droles: $out; $rhint"
+                fi
+                # 3c. Signing out ends at RETURN_URL (Homepage), but Keycloak
+                #     sends the browser only to the oauth2-proxy client's
+                #     "Valid post logout redirect URIs" (attribute
+                #     post.logout.redirect.uris: "##" between entries, "+" =
+                #     the client's redirect URIs, "-" = none, unset = "+").
+                #     Add RETURN_URL if it is missing; never remove one.
+                phint="add $RETURN_URL in the admin console (realm $REALM > Clients > oauth2-proxy > Valid post logout redirect URIs), or signing out ends on Keycloak's \"Invalid redirect uri\" page"
+                if [ "$SECONDS" -ge 170 ]; then
+                  echo "WARNING: no time left to check where signing out returns; run the upgrade again, or $phint"
+                elif ! cl=$(kc get clients -r "$REALM" -q clientId=oauth2-proxy --fields 'id,attributes(post.logout.redirect.uris)' 2>&1); then
+                  echo "WARNING: could not read client oauth2-proxy of realm $REALM: $cl; $phint"
+                else
+                  cl=$(printf '%s' "$cl" | tr -d ' \n')
+                  cid=$(printf '%s' "$cl" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+                  plr=$(printf '%s' "$cl" | sed -n 's/.*"post\.logout\.redirect\.uris":"\([^"]*\)".*/\1/p')
+                  if [ -z "$cid" ]; then
+                    echo "WARNING: realm $REALM has no client oauth2-proxy; signing out can't return to $RETURN_URL"
+                  elif [ "$plr" = "-" ]; then
+                    echo "WARNING: client oauth2-proxy of realm $REALM allows no post logout redirect URIs (\"-\", set in the admin console), left as it is; $phint"
+                  elif printf '%s' "$plr" | sed 's/##/\n/g' | grep -qxF "$RETURN_URL"; then
+                    echo "unchanged: signing out may return to $RETURN_URL (client oauth2-proxy of realm $REALM)"
+                  elif out=$(kc update "clients/$cid" -r "$REALM" -s "attributes.\"post.logout.redirect.uris\"=${plr:-+}##$RETURN_URL" 2>&1); then
+                    echo "updated: signing out may return to $RETURN_URL (client oauth2-proxy of realm $REALM, post logout redirect URIs ${plr:-(unset)} -> ${plr:-+}##$RETURN_URL)"
+                  else
+                    echo "WARNING: could not update client oauth2-proxy of realm $REALM: $out; $phint"
+                  fi
+                fi
               fi
-              # 3. Set only these two; the CLI merges them into the realm.
-              if out=$(kc update "realms/$REALM" -s "ssoSessionIdleTimeout=$IDLE" -s "ssoSessionMaxLifespan=$MAX" 2>&1); then
-                echo "updated: realm $REALM SSO session idle ${idle:-?}s -> ${IDLE}s, max ${max:-?}s -> ${MAX}s"
+              # 4. The master realm's login theme (the admin console's
+              #    sign-in), at most two more calls. Left out if the steps
+              #    above took long, so the script still ends within about 4
+              #    minutes.
+              mhint="set it in the admin console (realm master > Realm settings > Themes: Login theme $(want "$MASTER_THEME"))"
+              if [ "$SECONDS" -ge 170 ]; then
+                echo "WARNING: no time left for realm master's login theme; run the upgrade again, or $mhint"
+              elif ! cur=$(kc get realms/master --fields loginTheme 2>&1); then
+                echo "WARNING: could not read realm master: $cur; $mhint"
               else
-                skip "could not update realm $REALM: $out"
+                theme=$(printf '%s' "$cur" | tr -d ' \n' | sed -n 's/.*"loginTheme":"\([^"]*\)".*/\1/p')
+                plan_theme "$theme" "$MASTER_THEME"
+                if [ "$NEW" = "-" ]; then
+                  echo "unchanged: realm master login theme $(name "$theme")"
+                elif out=$(kc update realms/master -s "loginTheme=\"$NEW\"" 2>&1); then
+                  echo "updated: realm master login theme $(name "$theme") -> $(name "$NEW")"
+                else
+                  echo "WARNING: could not update realm master: $out; $mhint"
+                fi
               fi
               exit 0
           volumeMounts:

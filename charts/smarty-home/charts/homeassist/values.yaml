@@ -25,8 +25,42 @@ bluetooth: false
 
 route:
   enabled: true
+  # Listed in global.sso.signOut.clearStorage: Sign out clears Home
+  # Assistant's login stored in the browser (/.smarty-home/forget on this
+  # host; "Signing out" in the readme). Changing it, change that list too.
   subdomain: assistant
   sso: true
+  # With global.sidebar.enabled: only Homepage (and Home Assistant itself)
+  # may show it in a frame (homepage.groups embed: true opens it there).
+  # Home Assistant sends X-Frame-Options: SAMEORIGIN ("Send X-Frame-Options"
+  # in its HTTP settings), which would block Homepage; on this route Traefik
+  # replaces it with a Content-Security-Policy frame-ancestors that allows
+  # Homepage. Direct access (http://<node-ip>:8123) keeps the header.
+  embed: true
+  # Path prefixes where Home Assistant sends a Content-Security-Policy of its
+  # own (indi_allsky's media proxy sends "sandbox"); the frame policy, which
+  # would replace it, is left off there.
+  ownCspPaths:
+    - /api/indi_allsky/media/
+  # Sign SSO users in to Home Assistant on this route: no second login page.
+  # A request that passed the SSO signs in as the Home Assistant user whose
+  # username (Settings > People > Users) equals the Keycloak username, or
+  # the one ssoUsers maps it to; an SSO user without one gets Home
+  # Assistant's own login page. Never creates or changes users; a user's own
+  # two-step verification in Home Assistant still applies. The phone app and
+  # http://<node-ip>:8123 keep Home Assistant's login. Applies only while
+  # the route exists and sits behind the SSO (route.enabled, route.sso,
+  # global.sso.enabled, global.enableTraefikRoutes). Off by default: unlike
+  # Frigate's proxy auth, Home Assistant has no built-in way to trust a
+  # proxy's user, so this loads a small integration of the chart's into Home
+  # Assistant (files/custom_components/smarty_sso) that hands every SSO user
+  # their Home Assistant account (locks, doors, admin rights). How it works
+  # and its trade-offs: "Signing in to Home Assistant" in the readme.
+  ssoLogin: false
+  # Keycloak username -> Home Assistant username, for people whose names
+  # differ, e.g. {jane: jane.doe}. Names are house details: set it in
+  # values.local.yaml.
+  ssoUsers: {}
 
 # Trust Traefik's X-Forwarded-For headers from the pod network
 # (global.podCIDR). Home Assistant 2026.8+ answers every request through a
@@ -74,6 +108,11 @@ location: {}
 packages:
   nightMode: true        # Sun-driven night mode + open-door/unlocked-lock alerts
   frigateAlerts: true    # Frigate review alerts at night (needs the MQTT integration)
+
+# route.ssoLogin: generated secret (key proxy-secret) that the route's
+# Middleware sends and Home Assistant checks. Kept on uninstall; while it
+# exists, turning ssoLogin off keeps the integration loaded but off.
+ssoLoginSecret: homeassist-sso
 
 # Where the packages publish phone notifications (the chart's ntfy server).
 ntfy:

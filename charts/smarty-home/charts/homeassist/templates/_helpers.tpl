@@ -70,3 +70,31 @@ proxy (trustProxy), i.e. when the chart routes Traefik to Home Assistant.
 true
 {{- end -}}
 {{- end }}
+
+{{/*
+"true" when route.ssoLogin applies: Home Assistant's route exists and sits
+behind the SSO.
+*/}}
+{{- define "homeassist.ssoLogin" -}}
+{{- $r := .Values.route -}}
+{{- if and .Values.global.enableTraefikRoutes $r.enabled $r.sso .Values.global.sso.enabled $r.ssoLogin -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the chart ships its smarty_sso integration
+(files/custom_components): while route.ssoLogin applies, and after it was
+turned off for as long as its Secret (ssoLoginSecret, kept on uninstall)
+exists. Then the integration stays loaded but off, so the browsers it signed
+in get Home Assistant's login page at their next renewal instead of an error
+(Home Assistant answers renewals of a login whose provider is gone with HTTP
+500). helm template, without a cluster, never sees the Secret.
+*/}}
+{{- define "homeassist.ssoComponent" -}}
+{{- if include "homeassist.ssoLogin" . -}}
+true
+{{- else if lookup "v1" "Secret" .Release.Namespace .Values.ssoLoginSecret -}}
+true
+{{- end -}}
+{{- end }}

@@ -22,8 +22,15 @@ color: slate
 #   app        pod status and CPU/memory of the pods labelled
 #              app.kubernetes.io/name=<app> in the release namespace
 #   podSelector  other label selector for those pods (app still required)
+#   href       link to a page outside the chart (used when there is no
+#              subdomain), e.g. a vendor's web console
 #   widget     optional Homepage widget (see templates/config.yaml for the
 #              chart-provided credentials)
+#   embed      sidebar mode (global.sidebar.enabled): true opens the app next
+#              to the sidebar, which needs its route to allow Homepage to
+#              frame it (route.embed in the app's chart); false or unset
+#              moves it to the sidebar.newTabGroup group, opening in a new
+#              tab. No effect with the sidebar off.
 groups:
   - name: Home
     apps:
@@ -31,6 +38,7 @@ groups:
         icon: home-assistant.png
         description: Automations, devices, dashboards
         subdomain: assistant
+        embed: true
         monitor: http://homeassist:8123/manifest.json
         app: homeassist
         widget: homeassistant
@@ -38,6 +46,7 @@ groups:
         icon: frigate.png
         description: Cameras and object detection
         subdomain: nvr
+        embed: true
         monitor: http://frigate:5000/api/version
         app: frigate
         widget: frigate
@@ -45,6 +54,7 @@ groups:
         icon: matter.png
         description: Matter controller (pairing, devices)
         subdomain: matter
+        embed: true
         # The dashboard asks once (per browser) for its server's WebSocket;
         # this pre-fills the prompt with the address through Traefik.
         path: "/?url=wss://matter.{{ .Values.global.domain }}/ws"
@@ -56,6 +66,7 @@ groups:
         icon: adguard-home.png
         description: DNS, ad and telemetry blocking
         subdomain: adguard
+        embed: true
         monitor: http://adguard:3000/login.html
         app: adguard
         widget: adguard
@@ -63,12 +74,16 @@ groups:
         icon: netalertx.png
         description: Devices on the LAN, new-device alerts
         subdomain: netalertx
+        embed: true
         monitor: http://netalertx:20211/index.php
         app: netalertx
         widget: netalertx
       - name: CrowdSec
         icon: crowdsec.png
         description: Intrusion detection (router log, Traefik, HA)
+        # CrowdSec has no web UI of its own; its dashboard is the hosted
+        # Console (enrol the engine there with cscli console enroll).
+        href: https://app.crowdsec.net
         # The CrowdSec chart names its LAPI Service and labels after the release.
         monitor: "http://{{ .Release.Name }}-service:8080/health"
         app: crowdsec
@@ -79,6 +94,9 @@ groups:
         icon: keycloak.png
         description: Password and two-factor (Keycloak)
         subdomain: auth
+        # Keycloak pages refuse to be framed, and the address bar should show
+        # auth.<domain> where passwords are typed: always a new tab.
+        embed: false
         path: "/realms/{{ .Values.global.sso.realm }}/account"
         monitor: "http://keycloak:8080/realms/{{ .Values.global.sso.realm }}"
         app: sso
@@ -86,24 +104,70 @@ groups:
         icon: keycloak.png
         description: Users and SSO settings
         subdomain: auth
+        embed: false
         path: "/admin/master/console/#/{{ .Values.global.sso.realm }}"
       - name: ntfy
         icon: ntfy.png
         description: Push notifications
         subdomain: ntfy
+        embed: false
         monitor: http://ntfy:80/v1/health
         app: ntfy
 
-# Extra link groups (bookmarks.yaml format), e.g. devices outside the cluster:
-#   - Devices:
-#       - Router:
-#           - href: http://192.168.1.1
-#             icon: router.png
+# Group of the LAN devices' links (global.lanDevices in the parent chart:
+# https://<subdomain>.<domain> through Traefik, with the certificate and the
+# SSO); a device can name another group with group. In sidebar mode they
+# open in a new tab (in the sidebar.newTabGroup group) unless embed: true.
+devicesGroup: Devices
+
+# Extra link groups (bookmarks.yaml format), e.g. a vendor's web console:
+#   - Links:
+#       - Status page:
+#           - href: https://status.example.com
+#             icon: mdi-web
+# Devices on the LAN go in global.lanDevices instead, which serves them by
+# name with the certificate (no raw addresses, no certificate warnings).
+# In sidebar mode bookmarks open in a new tab, in the sidebar.newTabGroup group.
+# A bookmark that can be shown in the frame (an https page under
+# global.domain that allows Homepage to frame it) can say embed: true; it
+# then stays in a group of its own name.
 bookmarks: []
 
+# Sidebar mode, switched on with global.sidebar.enabled (see "Homepage as a
+# sidebar" in the readme). Clicking an app with embed: true loads it in a
+# frame next to Homepage, which shrinks to a sidebar; everything else is
+# collected in one group at the end and opens in a new tab.
+sidebar:
+  # Title of the group of links that open in a new tab (apps with
+  # embed: false, then the bookmarks); also their tooltip.
+  newTabGroup: Opens in a new tab
+  # Width of the sidebar while an app is open (CSS length). Below 48rem of
+  # window width the app takes the whole window instead.
+  width: 20rem
+  # Keep the information widgets (cluster, clock) and the apps' widgets and
+  # stats in the sidebar while an app is open; false shows only the links.
+  widgets: false
+  # Seconds to wait for an app before offering to open it in a new tab.
+  loadTimeout: 20
+  # Browser features the framed app may use (the iframe's allow attribute).
+  # Add microphone for Home Assistant Assist or Frigate two-way talk.
+  allow: "fullscreen; clipboard-write; autoplay"
+
+# Who is signed in, and Sign out: top right on the dashboard; in sidebar
+# mode, at the top of the sidebar while an app is open (an icon at the right
+# of the app's toolbar, which asks first, while the sidebar is hidden or the
+# window is narrow). Sign out ends the household sign-in in this browser,
+# for every app behind it (global.sso.signOut; see "Signing out" in the
+# readme); https://<home>/#sign-out does the same (Frigate's logout). Only while Homepage's route sits behind the
+# SSO (route.sso, global.sso.enabled, global.enableTraefikRoutes): the page
+# reads the user from oauth2-proxy at /oauth2/userinfo on its own host.
+account:
+  enabled: true
+
 # Home Assistant widget: needs a long-lived access token (HA > your profile >
-# Security > Long-lived access tokens) stored in this Secret, key "token":
-#   kubectl -n <ns> create secret generic homepage-homeassistant --from-literal=token=...
+# Security > Long-lived access tokens) stored in this Secret, key "token",
+# pasted at a hidden prompt (keeps it out of the shell history):
+#   bash -c 'read -rsp "Home Assistant token: " t && echo && printf %s "$t" | kubectl -n <ns> create secret generic homepage-homeassistant --from-file=token=/dev/stdin'
 # then helm upgrade; the widget appears once the Secret exists.
 homeassistantTokenSecret: homepage-homeassistant
 

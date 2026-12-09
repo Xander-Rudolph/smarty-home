@@ -1,0 +1,288 @@
+/*
+ * Homepage sidebar mode (global.sidebar.enabled), served as custom.css; the
+ * chart writes :root { --sh-width } above this file. sidebar.js adds the
+ * classes on <html>: sh-open while an app is open, sh-collapsed when the
+ * sidebar is hidden, sh-compact when widgets stay out of the sidebar.
+ * Homepage's own styles are in Tailwind's cascade layers; these rules are
+ * not, so they win without !important.
+ */
+:root {
+  /* Lucide's external-link icon (ISC; see licenses/lucide-LICENSE.txt). */
+  --sh-ext-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4'/%3E%3C/svg%3E");
+}
+
+/* Links that open in a new tab: a new-window icon right after the name
+   (the description moves to its own line). */
+li.service a.service-title-text[target="_blank"] .service-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.375rem;
+}
+li.service a.service-title-text[target="_blank"] .service-description {
+  order: 2;
+  flex-basis: 100%;
+}
+li.service a.service-title-text[target="_blank"] .service-name::after {
+  content: "";
+  order: 1;
+  flex: none;
+  width: 0.8rem;
+  height: 0.8rem;
+  background-color: currentColor;
+  opacity: 0.7;
+  -webkit-mask: var(--sh-ext-icon) center / contain no-repeat;
+  mask: var(--sh-ext-icon) center / contain no-repeat;
+}
+
+/* An app is open: Homepage becomes a column on the left, the app fills the
+   rest of the window. */
+#sh-pane {
+  display: none;
+}
+html.sh-open,
+html.sh-open body {
+  overflow: hidden;
+}
+html.sh-open #page_wrapper {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--sh-width, 20rem);
+  z-index: 40;
+  border-right: 1px solid rgb(var(--color-500) / 0.25);
+  background-color: rgb(var(--bg-color));
+}
+html.sh-open #sh-pane {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--sh-width, 20rem);
+  z-index: 30;
+  background-color: rgb(var(--bg-color));
+}
+html.sh-open.sh-collapsed #page_wrapper {
+  display: none;
+}
+html.sh-open.sh-collapsed #sh-pane {
+  left: 0;
+}
+
+/* Homepage's grid follows the window width, not the sidebar's: one column. */
+html.sh-open #page_wrapper .container {
+  max-width: none;
+}
+html.sh-open #information-widgets {
+  margin: 0.75rem 0.75rem 0;
+}
+html.sh-open #layout-groups,
+html.sh-open #services,
+html.sh-open #bookmarks {
+  margin: 0.25rem 0.5rem 0.5rem;
+}
+html.sh-open .services-group,
+html.sh-open .bookmark-group {
+  flex-basis: 100%;
+}
+html.sh-open ul.services-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+html.sh-open .service-group-name {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+html.sh-open #footer {
+  padding: 0.75rem 1rem;
+}
+html.sh-open.sh-compact #information-widgets,
+html.sh-open.sh-compact .service-card > :not(.service-title) {
+  display: none;
+}
+html.sh-open li.service.sh-active .service-card {
+  background-color: rgb(var(--color-500) / 0.25);
+  box-shadow: inset 3px 0 0 rgb(var(--color-400));
+}
+
+/* Toolbar above the app. */
+#sh-bar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 2.5rem;
+  padding: 0 0.375rem;
+  overflow: hidden;
+  font-size: 0.875rem;
+  color: rgb(var(--color-700));
+  background-color: rgb(var(--color-100));
+  border-bottom: 1px solid rgb(var(--color-500) / 0.25);
+}
+html.dark #sh-bar {
+  color: rgb(var(--color-200));
+  background-color: rgb(var(--color-900));
+}
+#sh-bar button,
+#sh-bar a,
+#sh-msg button,
+#sh-msg a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 0.375rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#sh-bar button:hover,
+#sh-bar a:hover,
+#sh-msg button:hover,
+#sh-msg a:hover {
+  background-color: rgb(var(--color-500) / 0.2);
+}
+#sh-bar button:focus-visible,
+#sh-bar a:focus-visible,
+#sh-msg button:focus-visible,
+#sh-msg a:focus-visible {
+  outline: 2px solid rgb(var(--color-400));
+  outline-offset: -2px;
+}
+#sh-pane svg {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+#sh-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-left: 0.25rem;
+  font-weight: 500;
+}
+#sh-icon {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  object-fit: contain;
+}
+#sh-icon:not([src]) {
+  display: none;
+}
+#sh-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#sh-status {
+  font-size: 0.75rem;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+/* Loading: a bar running along the toolbar's bottom edge. */
+#sh-pane[data-state="loading"] #sh-bar::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: -30%;
+  width: 30%;
+  height: 2px;
+  background-color: rgb(var(--color-400));
+  animation: sh-loading 1.2s ease-in-out infinite;
+}
+@keyframes sh-loading {
+  to {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sh-pane[data-state="loading"] #sh-bar::after {
+    left: 0;
+    width: 100%;
+    opacity: 0.6;
+    animation: none;
+  }
+}
+
+/* The app's frame, and the notice over its top edge (slow to load, signed
+   out). */
+#sh-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+#sh-frame {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+#sh-msg {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  width: max-content;
+  max-width: calc(100% - 1.5rem);
+  padding: 0.75rem 1rem;
+  transform: translateX(-50%);
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  color: rgb(var(--color-800));
+  background-color: rgb(var(--color-100));
+  border: 1px solid rgb(var(--color-500) / 0.4);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+html.dark #sh-msg {
+  color: rgb(var(--color-100));
+  background-color: rgb(var(--color-900));
+}
+#sh-msg[hidden] {
+  display: none;
+}
+#sh-msg p {
+  max-width: 36rem;
+  margin: 0;
+}
+#sh-msg-actions {
+  display: flex;
+  gap: 0.25rem;
+}
+#sh-msg #sh-msg-newtab[hidden] {
+  display: none;
+}
+
+/* Narrow windows: the app takes the whole window; close it to get back. */
+@media (max-width: 47.999rem) {
+  html.sh-open #page_wrapper {
+    display: none;
+  }
+  html.sh-open #sh-pane {
+    left: 0;
+  }
+  #sh-bar #sh-toggle,
+  #sh-bar #sh-newtab span {
+    display: none;
+  }
+}

@@ -63,3 +63,99 @@ refresh interval close to idleTimeout signs out users who are still active. */ -
 {{- end -}}
 {{- dict "idle" $idle "max" $max "refresh" $refresh | toJson -}}
 {{- end }}
+
+{{/* Name of the chart's login theme (files/theme), as mounted in Keycloak. */}}
+{{- define "sso.themeName" -}}
+smarty-home
+{{- end }}
+
+{{/*
+The login theme the chart gives its realms: "smarty-home" (the chart's theme)
+or "" (Keycloak's stock theme). Usage: include "sso.loginTheme" .
+The chart's theme extends keycloak.v2, which Keycloak 27 removed: with a
+27+ image tag it is refused rather than silently not loading (Keycloak
+would show its stock pages and log an error on each). Tags that don't start
+with a version number (nightly, latest) aren't checked.
+*/}}
+{{- define "sso.loginTheme" -}}
+{{- $t := .Values.keycloak.loginTheme | default "" | toString -}}
+{{- if not (has $t (list "" (include "sso.themeName" .))) -}}
+{{- fail (printf "sso.keycloak.loginTheme: %q is neither %q (the chart's theme) nor \"\" (Keycloak's stock theme). To use another theme, set \"\" and pick it in the admin console" $t (include "sso.themeName" .)) -}}
+{{- end -}}
+{{- $tag := toString .Values.keycloak.image.tag -}}
+{{- if and $t (regexMatch "^v?[0-9]+[.]" $tag) (ge (regexFind "[0-9]+" $tag | atoi) 27) -}}
+{{- fail (printf "sso.keycloak.loginTheme: the chart's login theme %q extends keycloak.v2 (PatternFly 5), which Keycloak 27 removed (sso.keycloak.image.tag is %q): set sso.keycloak.loginTheme \"\" or port files/theme to keycloak.v3 (PatternFly 6)" $t $tag) -}}
+{{- end -}}
+{{- $t -}}
+{{- end }}
+
+{{/*
+The chart's theme files (files/theme/<type>/...) as ConfigMap entries, as
+JSON: {"files": [{"src", "key", "path", "binary"}], "assets": "<hash>"}.
+ConfigMap keys can't contain "/", so a key is the path with "/" as "__";
+the volume's items put each key back at its path. Files under
+<type>/resources/ go into a folder named after a hash of all the files
+(theme.properties names it as @ASSETS@), so browsers fetch changed files:
+Keycloak serves them with a 30-day cache under a URL that stays the same
+across restarts. Usage: include "sso.themeFiles" . | fromJson
+*/}}
+{{- define "sso.themeFiles" -}}
+{{- $root := "files/theme/" -}}
+{{- $text := list "properties" "css" "ftl" "js" "svg" "txt" "json" "html" -}}
+{{- $binary := list "woff2" "woff" "ttf" "otf" "png" "jpg" "jpeg" "gif" "ico" "webp" -}}
+{{- $sums := list -}}
+{{- range $src, $_ := .Files.Glob (printf "%s**" $root) -}}
+{{- $sums = append $sums (printf "%s %s" ($.Files.Get $src | sha256sum) $src) -}}
+{{- end -}}
+{{- if not (.Files.Get (printf "%slogin/theme.properties" $root)) -}}
+{{- fail (printf "sso: %slogin/theme.properties is missing from the chart" $root) -}}
+{{- end -}}
+{{- $assets := join "\n" $sums | sha256sum | trunc 10 -}}
+{{- $files := list -}}
+{{- $keys := dict -}}
+{{- range $src, $_ := .Files.Glob (printf "%s**" $root) -}}
+{{- $rel := trimPrefix $root $src -}}
+{{- $key := replace "/" "__" $rel -}}
+{{- if or (not (regexMatch "^[-._a-zA-Z0-9]+$" $key)) (gt (len $key) 253) -}}
+{{- fail (printf "sso: theme file %s: use only letters, digits, '-', '_' and '.' in its path (it becomes ConfigMap key %q)" $src $key) -}}
+{{- end -}}
+{{- if hasKey $keys $key -}}
+{{- fail (printf "sso: theme files %s and %s both become ConfigMap key %q" (get $keys $key) $src $key) -}}
+{{- end -}}
+{{- $_ := set $keys $key $src -}}
+{{- $ext := regexFind "[^.]*$" $rel | lower -}}
+{{- if not (or (has $ext $text) (has $ext $binary)) -}}
+{{- fail (printf "sso: theme file %s: unknown file type %q (text: %s; binary: %s)" $src $ext (join ", " $text) (join ", " $binary)) -}}
+{{- end -}}
+{{- $path := regexReplaceAll "^([^/]+/resources)/" $rel (printf "${1}/%s/" $assets) -}}
+{{- $files = append $files (dict "src" $src "key" $key "path" $path "binary" (has $ext $binary)) -}}
+{{- end -}}
+{{- dict "files" $files "assets" $assets | toJson -}}
+{{- end }}
+
+{{/*
+The login theme the chart gives the master realm (the admin console's
+sign-in): sso.loginTheme, or "" with keycloak.loginThemeMaster false.
+*/}}
+{{- define "sso.masterLoginTheme" -}}
+{{- $m := .Values.keycloak.loginThemeMaster -}}
+{{- if not (kindIs "bool" $m) -}}
+{{- fail (printf "sso.keycloak.loginThemeMaster must be true or false without quotes, not %s" (ternary "empty" (printf "%s %q" (kindOf $m) (toString $m)) (kindIs "invalid" $m))) -}}
+{{- end -}}
+{{- if $m }}{{ include "sso.loginTheme" . }}{{ end -}}
+{{- end }}
+
+{{/*
+Traefik rule part for Keycloak's admin side requested from outside the LAN:
+the admin console and API (/admin) and the master realm (/realms/master, the
+admin console's sign-in), from a client smarty.lanOnlyMatch refuses without
+vpn. That is always the pod network, which includes everything from the
+Cloudflare Tunnel, and the VPN subnets (global.vpn.subnets); with
+global.lanCIDRs, everyone outside them. sso-admin-lan-only
+(admin-lan-only.yaml) answers these 403; Keycloak's own rule (routes.yaml)
+leaves them out.
+*/}}
+{{- define "sso.adminNotFromLAN" -}}
+{{- $lan := include "smarty.lanOnlyMatch" (dict "ctx" . "vpn" false) | fromJson -}}
+(PathPrefix(`/admin`) || PathPrefix(`/realms/master`)) && {{ $lan.deny }}
+{{- end }}

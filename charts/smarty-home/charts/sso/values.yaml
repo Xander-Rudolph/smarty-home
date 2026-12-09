@@ -18,6 +18,22 @@ keycloak:
     tag: "26.8.2"
     pullPolicy: IfNotPresent
   adminUser: admin
+  # Look of Keycloak's sign-in pages (login, authenticator setup, password
+  # change, logout, errors): "smarty-home", the chart's theme in files/theme
+  # (dark slate and Homepage's font, like Homepage), or "" for Keycloak's
+  # stock theme. A new realm gets it from the realm import; after every
+  # upgrade, the sso-sync-sessions Job sets it on the existing realm,
+  # replacing a login theme picked in the admin console. With "", the Job
+  # sets the realm back to the stock theme only if it still uses
+  # "smarty-home", so a theme picked in the admin console stays. The theme
+  # is for Keycloak 26 (it extends keycloak.v2, which Keycloak 27 removed):
+  # with a 27+ image.tag the chart refuses "smarty-home" until it is ported.
+  loginTheme: smarty-home
+  # Also give the master realm's sign-in (the admin console's) loginTheme.
+  # false: master gets (back) Keycloak's stock theme if it uses "smarty-home"
+  # and keeps any other. Set by the Job only, so on a new install master
+  # changes at the first upgrade.
+  loginThemeMaster: true
   # Keycloak sizes its heap from the memory limit, so keep one set.
   resources:
     requests:
@@ -62,6 +78,10 @@ session:
 
 # Created in the realm on first start. The generated password (Secret
 # sso-credentials, key initial-user-password) must be changed at first login.
+# It gets the realm's default roles (what "My account" needs; the
+# sso-sync-sessions Job adds them to an existing realm's user after an
+# upgrade) and no admin rights: Keycloak's admin console is the master
+# realm's separate admin login (keycloak.adminUser).
 initialUser:
   username: homeowner
   email: ""          # default: <username>@<global.domain>

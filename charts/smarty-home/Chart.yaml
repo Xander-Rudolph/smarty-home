@@ -2,8 +2,8 @@ apiVersion: v2
 name: smarty-home
 description: A Helm chart for a variety of home assistant tools
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.0
+appVersion: "0.3.0"
 # In-tree subcharts have no repository: Helm loads them from charts/<name>/.
 # `helm dependency update` only fetches crowdsec (charts/crowdsec-*.tgz).
 dependencies:

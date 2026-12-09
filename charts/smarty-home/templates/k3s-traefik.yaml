@@ -1,8 +1,10 @@
 {{- if .Values.k3s.manageTraefik }}
+{{- $bouncer := include "smarty.crowdsecBouncer.on" . }}
 # Overrides values of the Traefik that k3s installs (k3s merges this into its
 # packaged Helm chart, traefik 42.x).
 #
-# - Access logs feed CrowdSec (key accessLog; this chart ignores logs.access).
+# - Access logs feed CrowdSec (key accessLog; this chart ignores logs.access),
+#   as JSON (see below).
 # - Traefik takes the node's ports 80/443 itself (hostPort) instead of going
 #   through ServiceLB: ServiceLB masquerades every client to a pod IP, so all
 #   LAN clients would look like the trusted pod network and could set their
@@ -14,6 +16,8 @@
 # - Plain HTTP redirects to HTTPS.
 # - With k3s.letsencrypt: a Let's Encrypt wildcard certificate as the default
 #   certificate (DNS-01 through Cloudflare, stored in a small volume).
+# - With k3s.crowdsecBouncer: CrowdSec's bouncer plugin on every HTTPS route
+#   (see the Middleware and ConfigMap below).
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -23,6 +27,26 @@ spec:
   valuesContent: |-
     accessLog:
       enabled: true
+      # JSON instead of the common log format. CrowdSec's Traefik parser
+      # then takes the client from the last X-Forwarded-For entry, the one
+      # Cloudflare appends. The common format writes the whole
+      # X-Forwarded-For value as the line's first field, so a client behind
+      # the tunnel could send the start of a made-up log line in it and have
+      # CrowdSec blame (and ban) any address it likes, or a LAN address that
+      # CrowdSec then ignores.
+      format: json
+      # Also log Traefik's internal services. The LAN-only routes' 403s come
+      # from noop@internal, so without this CrowdSec never sees probes of
+      # them. It adds Traefik's own health checks (/ping) to the log.
+      addInternals: true
+      fields:
+        headers:
+          defaultMode: drop
+          # For CrowdSec's user-agent scenarios; no other header is logged.
+          # A line over 16 KiB (a padded User-Agent or URL) is split by
+          # containerd and lost to CrowdSec (readme: Blocking banned IPs).
+          names:
+            User-Agent: keep
     service:
       spec:
         type: ClusterIP
@@ -48,6 +72,50 @@ spec:
         forwardedHeaders:
           trustedIPs:
             - {{ .Values.global.podCIDR }}
+        http:
+          # Every HTTPS response tells Cloudflare not to store it, and with
+          # k3s.crowdsecBouncer banned clients get 403 (see the Middlewares
+          # below). cdn-no-store comes first, so it also marks the
+          # bouncer's 403s: Cloudflare never serves a ban to someone else.
+          middlewares:
+            - kube-system-cdn-no-store@kubernetescrd
+            {{- if $bouncer }}
+            - kube-system-crowdsec-bouncer@kubernetescrd
+            {{- end }}
+    {{- if $bouncer }}
+    # The bouncer plugin, from the ConfigMap below: a local plugin, so
+    # nothing is downloaded and Traefik starts the same without internet.
+    # Its LAPI key is a file from the Secret that crowdsec-bouncer-key.yaml
+    # copies here. Neither volume is optional: a missing one keeps a new
+    # Traefik pod from starting (a running one keeps its files). An optional
+    # one would let Traefik start without it, and with the bouncer unable to
+    # load every HTTPS route would answer 404.
+    experimental:
+      localPlugins:
+        {{ include "smarty.crowdsecBouncer.plugin" . }}:
+          moduleName: {{ include "smarty.crowdsecBouncer.module" . }}
+          mountPath: /plugins-local/src/{{ include "smarty.crowdsecBouncer.module" . }}
+          type: localPath
+          volumeName: crowdsec-bouncer-plugin
+    deployment:
+      # Traefik reads the plugin and its settings only when it starts: a new
+      # plugin version or setting restarts it.
+      podAnnotations:
+        smarty-home/crowdsec-bouncer: {{ include "smarty.crowdsecBouncer.checksum" . | quote }}
+      additionalVolumes:
+        - name: crowdsec-bouncer-plugin
+          configMap:
+            name: crowdsec-bouncer-plugin
+            items:
+              {{- include "smarty.crowdsecBouncer.pluginItems" . | trim | nindent 14 }}
+        - name: crowdsec-bouncer-key
+          secret:
+            secretName: {{ include "smarty.crowdsecBouncer.secret" . }}
+    additionalVolumeMounts:
+      - name: crowdsec-bouncer-key
+        mountPath: {{ include "smarty.crowdsecBouncer.keyDir" . }}
+        readOnly: true
+    {{- end }}
     {{- with .Values.k3s.letsencrypt }}
     {{- if .enabled }}
     env:
@@ -90,4 +158,60 @@ spec:
             main: {{ printf "*.%s" $.Values.global.domain | quote }}
     {{- end }}
     {{- end }}
+---
+# Attached to the websecure entry point above, so it covers every HTTPS route.
+# Behind Cloudflare (the tunnel, or any proxied DNS record) the edge caches
+# responses by file extension (.js, .jpg, .mp4, ...) and its cache key ignores
+# cookies: a file fetched once by a signed-in user, e.g. a camera snapshot,
+# would then be served from the edge to anyone, skipping the SSO check.
+# Cloudflare-CDN-Cache-Control applies to Cloudflare only; browsers keep the
+# app's own Cache-Control. Without Cloudflare it does nothing.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: cdn-no-store
+  namespace: kube-system
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  headers:
+    customResponseHeaders:
+      Cloudflare-CDN-Cache-Control: no-store
+{{- if $bouncer }}
+---
+# CrowdSec's bouncer, attached to the websecure entry point above after
+# cdn-no-store: every HTTPS route answers 403 to the addresses CrowdSec bans
+# (options and how the client address is found: _crowdsec-bouncer.tpl).
+# Traefik builds the entry point's middlewares into every route, so if this
+# one can't be built every HTTPS route answers 404. CrowdSec being down
+# doesn't do that; a missing or broken Middleware, plugin or key file does,
+# and so does a plugin Traefik can't load. Turning the bouncer off deletes
+# this Middleware while the running Traefik still lists it: 404 until k3s
+# has restarted Traefik.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: crowdsec-bouncer
+  namespace: kube-system
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  plugin:
+    {{ include "smarty.crowdsecBouncer.plugin" . }}:
+      {{- include "smarty.crowdsecBouncer.options" . | nindent 6 }}
+---
+# The plugin's source (files/crowdsec-bouncer-plugin/src), which Traefik
+# mounts as a local plugin.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: crowdsec-bouncer-plugin
+  namespace: kube-system
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+    app.kubernetes.io/component: crowdsec-bouncer-plugin
+    app.kubernetes.io/version: {{ include "smarty.crowdsecBouncer.pluginVersion" . | quote }}
+data:
+  {{- include "smarty.crowdsecBouncer.pluginData" . | nindent 2 }}
+{{- end }}
 {{- end }}

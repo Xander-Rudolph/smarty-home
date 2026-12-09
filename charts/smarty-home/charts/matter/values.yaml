@@ -14,6 +14,9 @@ route:
   enabled: true
   subdomain: matter
   sso: true
+  # With global.sidebar.enabled: only Homepage (and the app itself) may
+  # show this app in a frame (homepage.groups embed: true opens it there).
+  embed: true
 
 # WebSocket port. 5580 was the Python server's default; check the Matter.js
 # server's log on first start and change this if it differs.

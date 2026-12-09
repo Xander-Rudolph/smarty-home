@@ -7,6 +7,9 @@ route:
   enabled: true
   subdomain: adguard
   sso: true
+  # With global.sidebar.enabled: only Homepage (and the app itself) may
+  # show this app in a frame (homepage.groups embed: true opens it there).
+  embed: true
   # With sso, sign the SSO user in to AdGuard instead of showing AdGuard's
   # own login. Traefik adds the admin login (credentials.adminUser and the
   # Secret's password, as HTTP Basic auth) to requests that passed SSO,
@@ -63,19 +66,24 @@ privateResolvers: []
 # local.example.com), so LAN device names resolve through AdGuard too.
 localDomains: []
 
-# Split-horizon DNS: <subdomain>.<global.domain> resolves to global.lanIP on
-# the LAN, so app traffic stays local (and keeps working without the tunnel).
-# A job after every install/upgrade adds missing entries to AdGuard's DNS
-# rewrites (Filters > DNS rewrites); entries you add there yourself are kept.
-localHostnames:
-  - home
-  - assistant
-  - nvr
-  - auth
-  - ntfy
-  - adguard
-  - netalertx
-  - matter
+# Split-horizon DNS: on the LAN, AdGuard answers every name this release
+# serves with global.lanIP: each app's route.subdomain and each
+# global.lanDevices entry (with global.enableTraefikRoutes), under
+# global.domain. LAN clients then reach Traefik directly, with their own
+# address, instead of going through the Cloudflare Tunnel. The umbrella chart
+# works the list out (ConfigMap <release>-lan-hostnames), and a Job after
+# every install/upgrade/rollback adds the missing names to AdGuard's DNS
+# rewrites (Filters > DNS rewrites). It removes only the (name, answer) pairs
+# it added for names it no longer serves, so turning
+# global.enableTraefikRoutes off removes the app names too. Entries added or
+# changed in the UI are left alone; a chart name pointed elsewhere there
+# (instead of global.lanIP, or as well) is logged as a WARNING. A name the
+# release once served stays the chart's, though: an entry for it at
+# global.lanIP is removed at every upgrade, even one made by hand. List such
+# a name here to keep it.
+# Extra single labels to add, e.g. a name served outside this chart. (The
+# old adguard.localHostnames list is still read.)
+extraHostnames: []
 
 # Blocklists seeded on first start (later edits are made in the AdGuard UI).
 # The native-tracker lists block telemetry/ads but leave firmware update

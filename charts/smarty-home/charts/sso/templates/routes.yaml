@@ -42,6 +42,28 @@ spec:
       {{- range until 4 }}
       - {{ $cookie }}_{{ . }}
       {{- end }}
+{{- if (.Values.global.sso.signOut | default dict).clearStorage }}
+---
+# Signing out (global.sso.signOut.clearStorage): the routes of those apps
+# send a POST to smarty.forgetPath through the SSO check and this
+# Middleware (smarty.route), to oauth2-proxy or to the app itself, so only a
+# signed-in request gets the header; Homepage's Sign out POSTs that path on
+# each of them first. "storage"
+# empties what the app's own pages keep in the browser (localStorage,
+# IndexedDB, service workers), for that app's origin only. Never "cookies":
+# that clears the cookies of every host under the registered domain, the
+# SSO cookie and the Keycloak admin console's included.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: Middleware
+metadata:
+  name: {{ include "smarty.forgetMiddleware" . }}
+  labels:
+    {{- include "sso.labels" (dict "ctx" . "component" "oauth2-proxy") | nindent 4 }}
+spec:
+  headers:
+    customResponseHeaders:
+      Clear-Site-Data: '"storage"'
+{{- end }}
 ---
 apiVersion: {{ .Values.global.traefik.apiVersion }}
 kind: IngressRoute
@@ -58,9 +80,15 @@ spec:
       services:
         - name: oauth2-proxy
           port: 4180
-    # Keycloak login pages, account console and admin console.
-    - match: Host(`{{ include "smarty.host" . }}`)
+    # Keycloak login pages, account console and admin console. Fails closed:
+    # the admin side asked for from outside the LAN (the tunnel, a VPN)
+    # never matches here, so it gets 403 from sso-admin-lan-only
+    # (admin-lan-only.yaml) or, while that route is missing or broken, 404.
+    - match: Host(`{{ include "smarty.host" . }}`) && !({{ include "sso.adminNotFromLAN" . }})
       kind: Rule
+      # The fallback for this host: without it, this rule's length (Traefik's
+      # default priority) would put it ahead of the /oauth2/ rule above.
+      priority: 1
       services:
         - name: keycloak
           port: 8080

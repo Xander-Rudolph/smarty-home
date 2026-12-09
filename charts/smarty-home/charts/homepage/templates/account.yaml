@@ -1,0 +1,31 @@
+{{- /*
+"true" when the page shows who is signed in and Sign out (account.enabled):
+Homepage's route exists and sits behind the SSO.
+*/ -}}
+{{- define "homepage.account" -}}
+{{- $r := .Values.route | default dict -}}
+{{- if and (.Values.account | default dict).enabled .Values.global.enableTraefikRoutes $r.enabled $r.sso .Values.global.sso.enabled -}}
+true
+{{- end -}}
+{{- end }}
+{{- if include "homepage.account" . }}
+# Who is signed in (account.enabled): the page's script asks oauth2-proxy's
+# /oauth2/userinfo on Homepage's own host, since oauth2-proxy sends no CORS
+# headers for auth.<domain>. oauth2-proxy checks the SSO cookie itself (401
+# without one), so the route needs no SSO Middleware. It answers with the
+# signed-in user's own Keycloak username, email and groups, nothing else.
+apiVersion: {{ .Values.global.traefik.apiVersion }}
+kind: IngressRoute
+metadata:
+  name: {{ include "smarty.fullname" . }}-userinfo
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+spec:
+  {{- include "smarty.routeEntry" . | nindent 2 }}
+  routes:
+    - match: Host(`{{ include "smarty.host" . }}`) && Path(`/oauth2/userinfo`)
+      kind: Rule
+      services:
+        - name: oauth2-proxy
+          port: 4180
+{{- end }}

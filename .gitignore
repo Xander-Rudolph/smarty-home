@@ -8,3 +8,8 @@
 # Python bytecode from running the chart's scripts (files/*.py) locally
 __pycache__/
 *.pyc
+# VPN client profiles and router configuration backups: they hold keys and
+# passwords (OpenVPN .ovpn, WireGuard wg*.conf, router backups .CFG)
+**/*.ovpn
+**/wg*.conf
+**/*.CFG

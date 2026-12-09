@@ -10,6 +10,10 @@ route:
   enabled: true
   subdomain: ntfy
   sso: false
+  # Homepage's sidebar (global.sidebar.enabled) opens ntfy in a new tab:
+  # browsers refuse the notification permission prompt inside a frame. true
+  # lets only Homepage frame it (with embed: true on its homepage.groups entry).
+  embed: false
 
 # Also listen on the node's LAN IP, e.g. http://192.168.1.10:2586 in the
 # Android app, before DNS/TLS for the hostname is set up. A hostPort bypasses

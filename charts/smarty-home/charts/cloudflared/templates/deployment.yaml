@@ -2,6 +2,15 @@
 {{- range .Values.lanOnlyPaths }}
 {{- $deny = append $deny (dict "hostname" (printf "%s.%s" .host $.Values.global.domain) "path" .path "service" "http_status:404") }}
 {{- end -}}
+{{- /* LAN-only devices (global.lanDevices with lanOnly): every path 404s
+       here. A first filter only (cloudflared compares the host name
+       case-sensitively); their Traefik routes refuse the pod network, which
+       is the barrier. */ -}}
+{{- range include "smarty.lanDevices" . | fromJsonArray }}
+{{- if .lanOnly }}
+{{- $deny = append $deny (dict "hostname" .host "service" "http_status:404") }}
+{{- end }}
+{{- end -}}
 {{- $ingress := concat $deny .Values.extraIngress (list
   (dict "hostname" (printf "*.%s" .Values.global.domain) "service" .Values.origin.service "originRequest" (dict "noTLSVerify" .Values.origin.noTLSVerify))
   (dict "service" "http_status:404")

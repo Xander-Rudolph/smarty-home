@@ -1,0 +1,238 @@
+/*
+ * Who is signed in, and Sign out (homepage.account), served as custom.css
+ * (after sidebar.css in sidebar mode). account.js adds #sh-account at the
+ * start of <body>, and #sh-bar-signout (with #sh-confirm, its question) in
+ * sidebar mode's app toolbar; sidebar.js sets the classes on <html>
+ * (sh-open, sh-collapsed). Like sidebar.css, these rules are outside
+ * Homepage's cascade layers, so they win without !important.
+ */
+
+/* Full dashboard: a strip at the top right, in a band kept free above
+   Homepage's page (whose own scroll area, #inner_wrapper, starts below it,
+   so the strip stays in view). */
+#sh-account {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.75rem;
+  /* Above the page, below Homepage's overlays (Quick Launch: z-index 20,
+     later in the page), which dim it and take its clicks. */
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100% - 1.5rem);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--color-700));
+}
+html.dark #sh-account {
+  color: rgb(var(--color-200));
+}
+/* Homepage's own stylesheet sets #page_wrapper's padding to 0 after this
+   file: "html" adds the weight to win. */
+html #page_wrapper {
+  padding-top: 2.5rem;
+}
+/* Homepage's page is at least a screen tall (min-h-screen): less the band,
+   so that it doesn't scroll for nothing. */
+html #page_wrapper .min-h-screen {
+  min-height: calc(100vh - 2.5rem);
+}
+#sh-user,
+#sh-account .sh-signout,
+#sh-bar-signout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding: 0 0.5rem;
+  white-space: nowrap;
+}
+#sh-user {
+  min-width: 0;
+  opacity: 0.8;
+  cursor: default;
+}
+#sh-account #sh-user[hidden] {
+  display: none;
+}
+#sh-user-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* For screen readers only (the user's email, "Signing out..."). */
+#sh-account .sh-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+#sh-account .sh-signout,
+#sh-bar-signout {
+  flex: none;
+  justify-content: center;
+  min-width: 2rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#sh-account .sh-signout:hover,
+#sh-bar-signout:hover {
+  background-color: rgb(var(--color-500) / 0.2);
+}
+#sh-account .sh-signout:focus-visible,
+#sh-bar-signout:focus-visible {
+  outline: 2px solid rgb(var(--color-400));
+  outline-offset: -2px;
+}
+#sh-account .sh-signout:disabled,
+#sh-bar-signout:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+#sh-account svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+/* Sidebar mode, an app open: the strip heads the sidebar column, as tall as
+   the app's toolbar next to it. Sign out on the left, the name on the
+   right: away from the toolbar's sidebar toggle. */
+html.sh-open #sh-account {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: auto;
+  z-index: 41;
+  box-sizing: border-box;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  width: var(--sh-width, 20rem);
+  max-width: none;
+  height: 2.5rem;
+  padding: 0 0.375rem 0 0.5rem;
+  background-color: rgb(var(--color-100));
+  border-right: 1px solid rgb(var(--color-500) / 0.25);
+  border-bottom: 1px solid rgb(var(--color-500) / 0.25);
+}
+html.dark.sh-open #sh-account {
+  background-color: rgb(var(--color-900));
+}
+/* The sidebar starts below the strip; its height follows from top and
+   bottom (sidebar.css), not Homepage's 100%, so its end stays in view. */
+html.sh-open #page_wrapper {
+  top: 2.5rem;
+  height: auto;
+  padding-top: 0;
+}
+/* The toolbar's button, at its right before the app's own buttons, with a
+   divider: only while the strip isn't shown (sidebar hidden, narrow
+   window). sidebar.css styles "#sh-bar button" (an id and an element), so
+   these rules need at least that weight. */
+#sh-bar button#sh-bar-signout,
+#sh-bar .sh-bar-sep {
+  display: none;
+}
+#sh-bar .sh-bar-sep {
+  flex: none;
+  width: 1px;
+  height: 1.25rem;
+  margin: 0 0.25rem;
+  background-color: rgb(var(--color-500) / 0.4);
+}
+html.sh-open.sh-collapsed #sh-account {
+  display: none;
+}
+html.sh-collapsed #sh-bar button#sh-bar-signout {
+  display: inline-flex;
+}
+html.sh-collapsed #sh-bar .sh-bar-sep {
+  display: block;
+}
+@media (max-width: 47.999rem) {
+  html.sh-open #sh-account {
+    display: none;
+  }
+  #sh-bar button#sh-bar-signout {
+    display: inline-flex;
+  }
+  #sh-bar .sh-bar-sep {
+    display: block;
+  }
+}
+
+/* The toolbar button's question, at the top right of the app (like
+   sidebar.css's #sh-msg). */
+#sh-confirm {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 1rem;
+  max-width: min(28rem, calc(100% - 1.5rem));
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  color: rgb(var(--color-800));
+  background-color: rgb(var(--color-100));
+  border: 1px solid rgb(var(--color-500) / 0.4);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+html.dark #sh-confirm {
+  color: rgb(var(--color-100));
+  background-color: rgb(var(--color-900));
+}
+#sh-confirm[hidden] {
+  display: none;
+}
+#sh-confirm p {
+  margin: 0;
+}
+#sh-confirm-actions {
+  display: flex;
+  gap: 0.25rem;
+}
+#sh-confirm button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#sh-confirm #sh-confirm-yes {
+  background-color: rgb(var(--color-500) / 0.25);
+}
+#sh-confirm button:hover {
+  background-color: rgb(var(--color-500) / 0.35);
+}
+#sh-confirm button:focus-visible {
+  outline: 2px solid rgb(var(--color-400));
+  outline-offset: -2px;
+}
+#sh-confirm svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}

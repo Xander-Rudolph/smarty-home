@@ -6,8 +6,11 @@
 #   cloudflared tunnel login
 #   cloudflared tunnel create smarty-home
 #   cloudflared tunnel route dns smarty-home "*.<domain>"
-#   kubectl -n smarty-home create secret generic cloudflared-token \
-#     --from-literal=token="$(cloudflared tunnel token smarty-home)"
+#   cloudflared tunnel token smarty-home | tr -d '\n' | \
+#     kubectl -n smarty-home create secret generic cloudflared-token --from-file=token=/dev/stdin
+# (piped, so the token never lands on a command line). Or keep it in the
+# repository's git-ignored .env as CLOUDFLARE_TUNNEL_TOKEN (see .env.example)
+# and run: bash tools/apply-env-secrets.sh
 image:
   repository: cloudflare/cloudflared
   tag: "2026.12.0"
@@ -26,21 +29,37 @@ origin:
   noTLSVerify: true
 
 # Paths the tunnel answers with 404 (first rules), here Keycloak's admin
-# console and admin API under /admin on the SSO host. This can be bypassed:
-# cloudflared matches the raw path and Traefik cleans it afterwards, so e.g.
-# //admin or /./admin still reach Keycloak. Don't rely on it to keep /admin
-# LAN-only; only the Keycloak admin login protects it.
+# console and admin API under /admin and the master realm (the admin
+# console's sign-in) on the SSO host. A first filter only: cloudflared
+# matches the raw path, so e.g. //admin gets past it. The real barrier is in
+# Traefik (sso chart, templates/admin-lan-only.yaml): it refuses those paths
+# to every client in the pod network, which includes the tunnel.
 lanOnlyPaths:
   - host: auth
     path: ^/admin
+  - host: auth
+    path: ^/realms/master
 
-# Extra rules placed before the wildcard, e.g. a NAS service outside the
-# cluster. Video streaming (Jellyfin/Plex) through a public tunnel hostname
-# breaks Cloudflare's terms on Free/Pro/Business plans.
+# LAN-only devices (global.lanDevices, lanOnly: true, the default) also get
+# a 404 rule here, ahead of the wildcard; like lanOnlyPaths a first filter
+# (cloudflared compares the host name case-sensitively). Their Traefik routes
+# refuse every client in the pod network, which includes the tunnel; with
+# global.lanCIDRs they let in only the LAN (and the VPN where a device says
+# vpn: true). Either way, internet traffic that reaches Traefik from a LAN
+# address passes as a LAN client. So:
+#   - never run cloudflared with hostNetwork;
+#   - never point a second connector (e.g. one on a NAS) or any other
+#     internet-facing proxy at Traefik over the LAN;
+# either makes tunnel traffic look like a LAN client, which opens the
+# LAN-only devices and Keycloak's admin console to the internet.
+
+# Extra rules placed before the wildcard. To reach a LAN device (a NAS, a
+# media server) remotely, use global.lanDevices with lanOnly: false instead:
+# a rule here that points at the device skips Traefik: no Keycloak sign-in,
+# no CrowdSec bouncer (k3s.crowdsecBouncer), no access log for CrowdSec.
+# Video streaming (Emby/Jellyfin/Plex) through the tunnel goes
+# against Cloudflare's terms on Free/Pro/Business plans (they may limit the
+# zone); use a VPN for it.
 extraIngress: []
-  # - hostname: nas.example.com
-  #   service: https://192.168.1.20:5001
-  #   originRequest:
-  #     noTLSVerify: true
 
 resources: {}
