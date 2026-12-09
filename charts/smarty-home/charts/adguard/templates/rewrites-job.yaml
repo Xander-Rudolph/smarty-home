@@ -1,10 +1,19 @@
-{{- if and .Values.localHostnames (regexMatch "^[0-9]+([.][0-9]+){3}$" (toString .Values.global.lanIP)) }}
-{{- $hosts := list -}}
-{{- range .Values.localHostnames }}{{ $hosts = append $hosts (printf "%s.%s" . $.Values.global.domain) }}{{ end -}}
-# Adds each app hostname to AdGuard's DNS rewrites (answer: global.lanIP) after
-# every install/upgrade, through AdGuard's API. AdGuardHome.yaml is only seeded
-# once, so this is how new app hostnames reach a running AdGuard. Existing
-# entries, including ones added in the UI, are left alone.
+{{- if regexMatch "^[0-9]+([.][0-9]+){3}$" (toString .Values.global.lanIP) }}
+# Keeps AdGuard's DNS rewrites in step with the names this release serves
+# (split-horizon DNS: <name>.<global.domain> -> global.lanIP on the LAN), after
+# every install/upgrade, through AdGuard's API. AdGuardHome.yaml is only
+# seeded once, so this is how names reach a running AdGuard. The names come
+# from the umbrella chart's <release>-lan-hostnames ConfigMap (every route,
+# global.lanDevices and adguard.extraHostnames). The Job adds the missing
+# ones, removes only the (name, answer) pairs it added for names it no
+# longer serves (or for a former global.lanIP), and leaves every other entry
+# alone, including ones added or changed in the UI. It can't tell a pair it
+# added from the same pair made by hand: an entry at global.lanIP (or a
+# former one) for a name the release once served is removed at every
+# upgrade, so list such a name in adguard.extraHostnames. Which names the
+# release served before, and the former global.lanIP, come from the
+# previous ConfigMap (Helm's lookup); after deleting that ConfigMap, or
+# when deploying from helm template, nothing is removed.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -12,7 +21,9 @@ metadata:
   labels:
     {{- include "smarty.labels" . | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
+    # post-rollback too: a rollback restores that revision's ConfigMap, and
+    # the Job brings its names back.
+    helm.sh/hook: post-install,post-upgrade,post-rollback
     # The finished Job stays until the next install/upgrade replaces it, so
     # its log can still be read.
     helm.sh/hook-delete-policy: before-hook-creation
@@ -28,13 +39,20 @@ spec:
         runAsGroup: 65534
       containers:
         - name: sync
-          # AdGuard's own image (Alpine) has the wget/awk/base64 this needs.
+          # AdGuard's own image (Alpine: BusyBox sh, wget and awk) has what
+          # this needs.
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          # HOSTS, ANSWER, RETIRED and OLD_ANSWERS. optional: without the
+          # ConfigMap (adguard installed on its own) the Job only logs it.
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-lan-hostnames
+                optional: true
           env:
             - name: ADMIN_USER
               value: {{ .Values.credentials.adminUser | quote }}
@@ -45,45 +63,143 @@ spec:
                   key: admin-password
             - name: WEB
               value: http://{{ include "smarty.fullname" . }}:3000
-            - name: ANSWER
-              value: {{ .Values.global.lanIP | quote }}
-            - name: HOSTS
-              value: {{ join " " $hosts | quote }}
           # Never fails the release: DNS rewrites are a convenience, so every
-          # problem is logged and the job exits 0. Read it with
+          # problem is logged and the job exits 0, within Helm's default
+          # 5-minute hook timeout (each request gives up after 10 s, the
+          # whole run after 250 s). Read it with
           # kubectl logs job/{{ include "smarty.fullname" . }}-sync-rewrites.
           command:
             - sh
             - -c
             - |
               set -u
+              # From the ConfigMap (space-separated): HOSTS, the names served
+              # now; ANSWER, global.lanIP; RETIRED, names served before and
+              # no longer; OLD_ANSWERS, former global.lanIP values.
+              HOSTS=${HOSTS-}; ANSWER=${ANSWER-}; RETIRED=${RETIRED-}; OLD_ANSWERS=${OLD_ANSWERS-}
+              case "$ANSWER" in
+                *.*.*.*) ;;
+                *) echo "WARNING: no {{ .Release.Name }}-lan-hostnames ConfigMap with an ANSWER (global.lanIP); rewrites not synced"; exit 0 ;;
+              esac
+              # Names go into JSON as they are: drop anything but a DNS name.
+              keep=""
+              for n in $HOSTS; do
+                case "$n" in
+                  *[!a-z0-9.-]*) echo "WARNING: skipped $n (not a lowercase DNS name; check global.domain)" ;;
+                  *) keep="$keep $n" ;;
+                esac
+              done
+              HOSTS=$keep; keep=""
+              for n in $RETIRED; do
+                case "$n" in *[!a-z0-9.-]*) ;; *) keep="$keep $n" ;; esac
+              done
+              RETIRED=$keep
+              # BusyBox wget takes headers only on its command line, so while
+              # the Job runs (a second or so) the admin login can be read in
+              # the node's process list (ps on the host; other pods can't).
               auth="Authorization: Basic $(printf '%s:%s' "$ADMIN_USER" "$ADMIN_PASSWORD" | base64 | tr -d '\n')"
+              # Time limits, inside Helm's 5-minute wait for this hook: every
+              # request gives up after 10 s (-T 10); waiting for AdGuard
+              # stops after 200 s and the whole run after 250 s. What's left
+              # is done at the next upgrade (every step is safe to repeat).
+              start=$(date +%s)
+              intime() { # intime WHAT: exit 0 with a WARNING once time is up
+                [ "$(date +%s)" -lt $((start + 250)) ] && return 0
+                echo "WARNING: out of time before $1; the rest is synced at the next upgrade"
+                exit 0
+              }
               # 1. Wait for the web server (login.html needs no login).
-              i=0
-              until wget -q -O /dev/null "$WEB/login.html"; do
-                i=$((i+1))
-                if [ "$i" -ge 50 ]; then echo "WARNING: AdGuard did not come up; rewrites not synced"; exit 0; fi
+              until wget -q -T 10 -O /dev/null "$WEB/login.html"; do
+                if [ "$(date +%s)" -ge $((start + 200)) ]; then echo "WARNING: AdGuard did not come up; rewrites not synced"; exit 0; fi
                 sleep 5
               done
               # 2. Check the login separately, so a wrong password says so.
-              code=$(wget -S -q -O /dev/null --header "$auth" "$WEB/control/status" 2>&1 | awk '/^ *HTTP\//{c=$2} END{print c}')
+              intime "the login check"
+              code=$(wget -S -q -T 10 -O /dev/null --header "$auth" "$WEB/control/status" 2>&1 | awk '/^ *HTTP\//{c=$2} END{print c}')
               if [ "$code" != "200" ]; then
                 echo "WARNING: AdGuard API answered HTTP ${code:-none} for user $ADMIN_USER (check Secret {{ .Values.credentials.secretName }}); rewrites not synced"
                 exit 0
               fi
-              # 3. Add the missing hostnames; existing entries stay as they are.
-              list=$(wget -q -O - --header "$auth" "$WEB/control/rewrite/list") || { echo "WARNING: could not read the rewrite list"; exit 0; }
-              for host in $HOSTS; do
-                case "$list" in
-                  *"\"domain\":\"$host\""*) echo "present: $host" ;;
-                  *)
-                    if wget -q -O /dev/null --header "$auth" --header "Content-Type: application/json" \
-                        --post-data "{\"domain\":\"$host\",\"answer\":\"$ANSWER\",\"enabled\":true}" "$WEB/control/rewrite/add"; then
-                      echo "added: $host -> $ANSWER"
-                    else
-                      echo "WARNING: could not add $host"
-                    fi ;;
+              # The rewrite list as "domain answer enabled" lines, in $cur. The
+              # body is read whole first and must be a JSON array: an error
+              # page or a cut-off answer must never look like an empty list,
+              # since adding a name that exists makes a duplicate.
+              read_rewrites() {
+                intime "reading the rewrite list"
+                raw=$(wget -q -T 10 -O - --header "$auth" "$WEB/control/rewrite/list") || return 1
+                case "$raw" in
+                  \[*\]) ;;
+                  *) return 1 ;;
                 esac
+                cur=$(printf '%s' "$raw" | awk 'BEGIN { RS = "}" }
+                  function val(k,   s) {
+                    if (!match($0, "\"" k "\"[ \t\r\n]*:[ \t\r\n]*(\"[^\"]*\"|true|false)")) return ""
+                    s = substr($0, RSTART, RLENGTH); sub(/^"[a-z]*"[ \t\r\n]*:[ \t\r\n]*/, "", s); gsub(/"/, "", s); return s
+                  }
+                  { d = val("domain"); if (d == "") next; e = val("enabled"); if (e == "") e = "true"; print d, val("answer"), e }')
+              }
+              # has DOMAIN [ANSWER]: an entry for DOMAIN (with ANSWER, if given).
+              has() { printf '%s\n' "$cur" | awk -v d="$1" -v a="${2-}" '$1 == d && (a == "" || $2 == a) {f = 1} END {exit !f}'; }
+              # on DOMAIN ANSWER: an entry (DOMAIN, ANSWER) that is switched on.
+              on() { printf '%s\n' "$cur" | awk -v d="$1" -v a="$2" '$1 == d && $2 == a && $3 != "false" {f = 1} END {exit !f}'; }
+              # others DOMAIN: its switched-on answers other than ANSWER.
+              others() { printf '%s\n' "$cur" | awk -v d="$1" -v a="$ANSWER" '$1 == d && $2 != a && $3 != "false" {printf "%s%s", s, $2; s = ", "}'; }
+              answers() { printf '%s\n' "$cur" | awk -v d="$1" '$1 == d {printf "%s%s", s, $2 ($3 == "false" ? " (off)" : ""); s = ", "}'; }
+              call() { # call add|delete DOMAIN ANSWER
+                intime "$1 $2"
+                wget -q -T 10 -O /dev/null --header "$auth" --header "Content-Type: application/json" \
+                  --post-data "{\"domain\":\"$2\",\"answer\":\"$3\"}" "$WEB/control/rewrite/$1"
+              }
+              served() { case " $HOSTS " in *" $1 "*) return 0 ;; esac; return 1; }
+              cur=""
+              read_rewrites || { echo "WARNING: could not read AdGuard's rewrite list; nothing changed"; exit 0; }
+              # 3. Remove only exact (name, answer) pairs this chart wrote: names
+              #    it no longer serves, at the current or a former answer, and
+              #    names it serves, at a former answer. Entries with any other
+              #    answer (set in the UI) are left alone.
+              removed=0
+              for host in $RETIRED; do
+                served "$host" && continue
+                for a in $ANSWER $OLD_ANSWERS; do
+                  if has "$host" "$a"; then
+                    if call delete "$host" "$a"; then echo "removed: $host -> $a (no longer served)"; removed=1
+                    else echo "WARNING: could not remove $host -> $a"; fi
+                  fi
+                done
+              done
+              for host in $HOSTS; do
+                for a in $OLD_ANSWERS; do
+                  [ "$a" = "$ANSWER" ] && continue
+                  if has "$host" "$a"; then
+                    if call delete "$host" "$a"; then echo "removed: $host -> $a (former global.lanIP)"; removed=1
+                    else echo "WARNING: could not remove $host -> $a"; fi
+                  fi
+                done
+              done
+              if [ "$removed" = 1 ]; then
+                read_rewrites || { echo "WARNING: could not re-read AdGuard's rewrite list; nothing added"; exit 0; }
+              fi
+              # 4. Add the missing names. A name that already has an entry is
+              #    left as it is, also one pointed elsewhere in the UI (a
+              #    WARNING: LAN clients then skip Traefik, the certificate and
+              #    the SSO for it), and so is a second answer next to
+              #    global.lanIP (a WARNING too: AdGuard answers with both).
+              for host in $HOSTS; do
+                if has "$host" "$ANSWER"; then
+                  if on "$host" "$ANSWER"; then echo "present: $host"
+                  else echo "present: $host (switched off in AdGuard; left off)"; fi
+                  o=$(others "$host")
+                  if [ -n "$o" ]; then
+                    echo "WARNING: $host also points to $o in AdGuard, besides $ANSWER (Traefik): LAN clients can skip Traefik, the certificate and the SSO for it; left as it is"
+                  fi
+                elif has "$host"; then
+                  echo "WARNING: $host points to $(answers "$host") in AdGuard, not $ANSWER (Traefik); left as it is"
+                elif call add "$host" "$ANSWER"; then
+                  echo "added: $host -> $ANSWER"
+                  cur=$(printf '%s\n%s %s true' "$cur" "$host" "$ANSWER")
+                else
+                  echo "WARNING: could not add $host"
+                fi
               done
               exit 0
 {{- end }}

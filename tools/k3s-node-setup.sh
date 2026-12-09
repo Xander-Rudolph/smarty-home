@@ -6,7 +6,8 @@
 # - installs k3s (bundles Traefik, ServiceLB, local-path storage and kubectl),
 #   pinned to the LAN interface so Docker or VPN interfaces don't confuse it;
 # - opens ufw (if active) for the k3s pod/service networks and the apps the
-#   LAN reaches directly (DNS, web, Home Assistant, Matter, router syslog);
+#   LAN reaches directly (DNS, web, Home Assistant, Matter, router syslog),
+#   and optionally Home Assistant's port for the router's VPN clients;
 # - copies the kubeconfig to the invoking user's ~/.kube/config (an existing
 #   one is kept; the k3s one goes to ~/.kube/k3s.yaml instead);
 # - installs helm through pacman when it's missing on Arch-based systems.
@@ -15,6 +16,13 @@
 # (sudo drops variables set before it):
 #
 #   sudo INSTALL_K3S_VERSION=v1.xx.y+k3s1 bash tools/k3s-node-setup.sh <lan-interface>
+#
+# With a VPN server on the router (chart readme: "Away from home (VPN)"), set
+# VPN_SUBNETS to its client subnet(s), space- or comma-separated, so Home
+# Assistant's phone app reaches :8123 over the VPN too (the web apps need no
+# rule: Traefik's hostPorts bypass ufw):
+#
+#   sudo VPN_SUBNETS=10.8.0.0/24 bash tools/k3s-node-setup.sh <lan-interface>
 set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
@@ -28,6 +36,12 @@ LAN_CIDR=$(ip -4 -o route show dev "$IFACE" scope link | awk '$1 ~ /\// {print $
 ROUTER_IP=$(ip -4 route show default dev "$IFACE" | awk '{print $3; exit}')
 [ -n "$NODE_IP" ] && [ -n "$LAN_CIDR" ] || { echo "no IPv4 address/subnet on $IFACE" >&2; exit 1; }
 echo "node $NODE_IP on $IFACE, LAN $LAN_CIDR, router ${ROUTER_IP:-not found}"
+VPN_SUBNETS=${VPN_SUBNETS:-}
+read -r -a VPN_CIDRS <<<"${VPN_SUBNETS//,/ }"
+for vpn in "${VPN_CIDRS[@]}"; do
+  [[ $vpn =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || { echo "VPN_SUBNETS: $vpn is not an IPv4 CIDR such as 10.8.0.0/24" >&2; exit 1; }
+done
+[ ${#VPN_CIDRS[@]} -eq 0 ] || echo "VPN clients: ${VPN_CIDRS[*]}"
 
 # k3s
 if systemctl is-enabled --quiet k3s 2>/dev/null; then
@@ -62,6 +76,9 @@ if command -v ufw >/dev/null && ufw status | grep -q "^Status: active"; then
   if [ -n "$ROUTER_IP" ]; then
     ufw allow from "$ROUTER_IP" to any port 514 proto udp comment 'router syslog'
   fi
+  for vpn in "${VPN_CIDRS[@]}"; do
+    ufw allow from "$vpn" to any port 8123 proto tcp comment 'HA app over VPN'
+  done
 else
   echo "ufw not active: no firewall rules added"
 fi

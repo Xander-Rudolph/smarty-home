@@ -1,1 +1,10 @@
-{{ include "smarty.route" (dict "ctx" . "port" .Values.image.containerPort) }}
+{{- $route := dict "ctx" . "port" .Values.image.containerPort }}
+{{- if include "homeassist.ssoLogin" . }}
+{{- /* route.ssoLogin: after the SSO check, the homeassist-sso-login Middleware
+       (deployment.yaml) adds the secret next to which Home Assistant trusts
+       the SSO user header. Homepage's Sign out (smarty.forgetPath) then goes
+       to Home Assistant itself, which ends the SSO user's logins it made. */}}
+{{- $_ := set $route "ssoMiddlewares" (list (printf "%s-sso-login" (include ".helm.fullname" .))) }}
+{{- $_ := set $route "forgetToApp" true }}
+{{- end }}
+{{ include "smarty.route" $route }}

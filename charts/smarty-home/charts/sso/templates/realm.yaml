@@ -2,7 +2,17 @@
 {{- $sess := include "sso.session" . | fromJson -}}
 {{- $email := $u.email | default (printf "%s@%s" $u.username .Values.global.domain) -}}
 {{- /* Realm import ignores credentials[].temporary, so the user's requiredActions
-ask for a new password (and TOTP) at first login. */ -}}
+ask for a new password (and TOTP) at first login. An imported user gets only
+the roles it lists, so realmRoles names the realm's default roles (Keycloak
+names them default-roles-<lower-cased realm>): without them the account
+console ("My account") fails. They hold no admin rights.
+post.logout.redirect.uris lists where Keycloak may send the browser after
+signing out ("##" between entries, "+" = the redirect URIs): Homepage
+(smarty.signOutUrl).
+rememberMe: Keycloak's own login (its KEYCLOAK_IDENTITY cookie, which "My
+account" uses) then outlasts a browser restart like oauth2-proxy's cookie
+(session.maxLifespan), with the same timeouts; the chart's login theme
+ticks and hides the box. */ -}}
 {{- $realm := dict
   "realm" .Values.global.sso.realm
   "displayName" "Smarty Home"
@@ -11,6 +21,9 @@ ask for a new password (and TOTP) at first login. */ -}}
   "bruteForceProtected" true
   "ssoSessionIdleTimeout" (int $sess.idle)
   "ssoSessionMaxLifespan" (int $sess.max)
+  "rememberMe" true
+  "ssoSessionIdleTimeoutRememberMe" (int $sess.idle)
+  "ssoSessionMaxLifespanRememberMe" (int $sess.max)
   "users" (list (dict
     "username" $u.username
     "email" $email
@@ -20,6 +33,7 @@ ask for a new password (and TOTP) at first login. */ -}}
     "emailVerified" true
     "credentials" (list (dict "type" "password" "value" "${SMARTY_INITIAL_PASSWORD}" "temporary" true))
     "requiredActions" (concat (list "UPDATE_PASSWORD") (ternary (list "CONFIGURE_TOTP") (list) $u.requireTotp))
+    "realmRoles" (list (printf "default-roles-%s" (lower .Values.global.sso.realm)))
   ))
   "clients" (list (dict
     "clientId" "oauth2-proxy"
@@ -33,7 +47,9 @@ ask for a new password (and TOTP) at first login. */ -}}
     "directAccessGrantsEnabled" false
     "redirectUris" (list (printf "%s/oauth2/callback" (include "sso.url" .)))
     "webOrigins" (list (include "sso.url" .))
-    "attributes" (dict "pkce.code.challenge.method" "S256")
+    "attributes" (dict
+      "pkce.code.challenge.method" "S256"
+      "post.logout.redirect.uris" (printf "+##%s" (include "smarty.signOutReturnUrl" .)))
     "protocolMappers" (list
       (dict "name" "aud-oauth2-proxy" "protocol" "openid-connect" "protocolMapper" "oidc-audience-mapper"
         "config" (dict "included.client.audience" "oauth2-proxy" "id.token.claim" "true" "access.token.claim" "true" "introspection.token.claim" "true"))
@@ -42,8 +58,13 @@ ask for a new password (and TOTP) at first login. */ -}}
     )
   ))
 -}}
+{{- with include "sso.loginTheme" . }}
+{{- $_ := set $realm "loginTheme" . }}
+{{- end }}
 # Imported by Keycloak on start only if the realm does not exist yet (the
-# session timeouts reach an existing realm through session-job.yaml).
+# session timeouts and remember-me, login theme, initial user's default
+# roles and sign-out return address reach an existing realm through
+# session-job.yaml).
 # ${...} values are filled in from the Keycloak container's environment.
 # No top-level "clientScopes": that would stop Keycloak creating the defaults.
 apiVersion: v1

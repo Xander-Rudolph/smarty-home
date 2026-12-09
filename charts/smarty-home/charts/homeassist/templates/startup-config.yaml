@@ -63,3 +63,41 @@ data:
   smarty_frigate.yaml: |
     {{- .Files.Get "files/packages/smarty_frigate.yaml" | nindent 4 }}
   {{- end }}
+  {{- if include "homeassist.ssoComponent" . }}
+  {{- $sso := dict }}
+  {{- if include "homeassist.ssoLogin" . }}
+  {{- $_ := set $sso "trusted_proxies" (list .Values.global.podCIDR) }}
+  {{- with .Values.route.ssoUsers }}
+  {{- if not (kindIs "map" .) }}
+  {{- fail "homeassist.route.ssoUsers must be a map of Keycloak username: Home Assistant username" }}
+  {{- end }}
+  {{- range $k, $v := . }}
+  {{- if not (and (kindIs "string" $v) $v) }}
+  {{- fail (printf "homeassist.route.ssoUsers.%s must be a Home Assistant username (a string)" $k) }}
+  {{- end }}
+  {{- end }}
+  {{- $_ := set $sso "users" . }}
+  {{- end }}
+  {{- end }}
+  # route.ssoLogin (custom_components/smarty_sso). {} keeps the integration
+  # loaded but off: it signs no one in, and the browsers it signed in get
+  # Home Assistant's login page at their next renewal.
+  smarty_sso.yaml: |
+    {{- dict "smarty_sso" $sso | toYaml | nindent 4 }}
+  {{- end }}
+{{- if include "homeassist.ssoComponent" . }}
+---
+# The chart's login integration (route.ssoLogin), mounted read-only at
+# /config/custom_components/smarty_sso. Source: files/custom_components.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: "{{ include ".helm.fullname" . }}-sso-component"
+  labels:
+    {{- include ".helm.labels" . | nindent 4 }}
+data:
+  __init__.py: |
+    {{- .Files.Get "files/custom_components/smarty_sso/__init__.py" | nindent 4 }}
+  manifest.json: |
+    {{- .Files.Get "files/custom_components/smarty_sso/manifest.json" | nindent 4 }}
+{{- end }}

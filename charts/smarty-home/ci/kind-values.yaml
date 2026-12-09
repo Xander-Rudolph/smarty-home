@@ -18,6 +18,13 @@ debug:
   useLocalStore: true
   mediaCapacity: 1Gi
 
+# Without the routes there are no app names, so give AdGuard's
+# sync-rewrites Job two to add: it then runs its add path in the real image.
+adguard:
+  extraHostnames:
+    - home
+    - router
+
 # NetAlertX scans the network it runs on.
 netalertx:
   enabled: false

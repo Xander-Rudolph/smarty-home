@@ -1,0 +1,37 @@
+{{- if and .Values.adguard.enabled (regexMatch "^[0-9]+([.][0-9]+){3}$" (toString .Values.global.lanIP)) }}
+{{- $name := printf "%s-lan-hostnames" .Release.Name }}
+{{- $hosts := include "smarty.lanHostnames" . | fromJsonArray }}
+{{- $answer := toString .Values.global.lanIP }}
+{{- /* What the previous release asked AdGuard for (nothing under helm
+       template or a client-side dry run, so those retire nothing). */}}
+{{- $prev := dict }}
+{{- with lookup "v1" "ConfigMap" .Release.Namespace $name }}{{ $prev = .data | default dict }}{{ end }}
+{{- $retired := list }}
+{{- range concat (splitList " " ($prev.HOSTS | default "")) (splitList " " ($prev.RETIRED | default "")) }}
+{{- if and . (not (has . $hosts)) }}{{ $retired = append $retired . }}{{ end }}
+{{- end }}
+{{- $oldAnswers := list }}
+{{- range concat (list ($prev.ANSWER | default "")) (splitList " " ($prev.OLD_ANSWERS | default "")) }}
+{{- if and . (ne . $answer) }}{{ $oldAnswers = append $oldAnswers . }}{{ end }}
+{{- end }}
+# The names AdGuard answers with global.lanIP on the LAN (split-horizon DNS),
+# read by AdGuard's sync-rewrites Job after every install/upgrade. Also the
+# chart's memory between releases: names that drop out of HOSTS move to
+# RETIRED (and a former global.lanIP to OLD_ANSWERS), and the Job removes
+# exactly those (name, answer) pairs from AdGuard, nothing else. Kept on
+# uninstall like AdGuard's data, so a reinstall under the same release name
+# still knows what the old one added.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  HOSTS: {{ join " " $hosts | quote }}
+  ANSWER: {{ $answer | quote }}
+  RETIRED: {{ join " " ($retired | uniq | sortAlpha) | quote }}
+  OLD_ANSWERS: {{ join " " ($oldAnswers | uniq) | quote }}
+{{- end }}

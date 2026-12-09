@@ -1,0 +1,50 @@
+{{- if .Values.crowdsec.enabled }}
+{{- /*
+LAPI key of CrowdSec's bouncer in Traefik (k3s.crowdsecBouncer), generated
+once. Every copy is rendered here from one value: lookup finds nothing when
+the chart is rendered without the cluster, and a second template would draw
+a different random key. The release namespace's copy comes first, as the
+LAPI registered that one.
+*/}}
+{{- $name := include "smarty.crowdsecBouncer.secret" . }}
+{{- $key := "" }}
+{{- range (list .Release.Namespace "kube-system") }}
+{{- $existing := lookup "v1" "Secret" . $name }}
+{{- if and (not $key) $existing $existing.data (hasKey $existing.data "key") }}
+{{- $key = index $existing.data "key" | b64dec }}
+{{- end }}
+{{- end }}
+{{- $key = $key | default (randAlphaNum 48) }}
+# CrowdSec's LAPI registers the bouncer "traefik" with this key when it
+# starts (crowdsec.lapi.env: BOUNCER_KEY_traefik). Rendered whenever CrowdSec
+# is on, also while the bouncer is off: the LAPI reads it only at start, so
+# it's registered already when the bouncer is turned on. The LAPI registers a
+# name only once and keeps it in its database, so the key must not change:
+# kept on uninstall, and reused by the next install.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+stringData:
+  key: {{ $key | quote }}
+{{- if and (include "smarty.crowdsecBouncer.on" .) (ne .Release.Namespace "kube-system") }}
+---
+# The same key for Traefik, which reads it from a mounted file (a pod mounts
+# only Secrets of its own namespace).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  namespace: kube-system
+  labels:
+    {{- include "smarty.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  key: {{ $key | quote }}
+{{- end }}
+{{- end }}

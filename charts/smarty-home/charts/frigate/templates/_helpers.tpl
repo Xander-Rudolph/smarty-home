@@ -112,10 +112,9 @@ ssoLogin it also removes other proxy.header_map keys).
 {{- $s = append $s (list (list "proxy" "default_role") $p.defaultRole) -}}
 {{- $logout := $p.logoutUrl -}}
 {{- if not $logout -}}
-{{- /* The sso chart's host (its route.subdomain, auth), as in Homepage's links. */ -}}
-{{- $sso := printf "https://auth.%s" .Values.global.domain -}}
-{{- $realm := required "global.sso.realm is required for frigate route.ssoLogin" .Values.global.sso.realm -}}
-{{- $logout = printf "%s/oauth2/sign_out?rd=%s" $sso (urlquery (printf "%s/realms/%s/protocol/openid-connect/logout" $sso $realm)) -}}
+{{- /* Homepage's Sign out (global.sso.signOut): also in the sidebar's frame,
+       it signs out the whole window, and Home Assistant forgets its login. */ -}}
+{{- $logout = include "smarty.signOutPageUrl" . -}}
 {{- end -}}
 {{- $s = append $s (list (list "proxy" "logout_url") $logout) -}}
 {{- end -}}

@@ -1,0 +1,30 @@
+{{- if eq (include "sso.loginTheme" .) (include "sso.themeName" .) }}
+{{- $theme := include "sso.themeFiles" . | fromJson -}}
+{{- $data := dict -}}
+{{- $binaryData := dict -}}
+{{- range $theme.files }}
+{{- if .binary }}
+{{- $_ := set $binaryData .key ($.Files.Get .src | b64enc) }}
+{{- else if eq (base .src) "theme.properties" }}
+{{- $_ := set $data .key ($.Files.Get .src | replace "@ASSETS@" $theme.assets) }}
+{{- else }}
+{{- $_ := set $data .key ($.Files.Get .src) }}
+{{- end }}
+{{- end }}
+# The chart's login theme (files/theme), mounted by keycloak.yaml at
+# /opt/keycloak/themes/{{ include "sso.themeName" . }}; the volume's items put
+# each key (path with "/" as "__") back at its path. Realms use it through
+# their loginTheme (realm.yaml, session-job.yaml). Keycloak reads a theme
+# once and caches it, so the Deployment restarts when this changes
+# (checksum/theme).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme
+  labels:
+    {{- include "sso.labels" (dict "ctx" . "component" "keycloak") | nindent 4 }}
+data:
+  {{- toYaml $data | nindent 2 }}
+binaryData:
+  {{- toYaml $binaryData | nindent 2 }}
+{{- end }}

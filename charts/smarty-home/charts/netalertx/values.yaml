@@ -14,6 +14,9 @@ route:
   enabled: true
   subdomain: netalertx
   sso: true
+  # With global.sidebar.enabled: only Homepage (and the app itself) may
+  # show this app in a frame (homepage.groups embed: true opens it there).
+  embed: true
   # With sso, sign the SSO user in to NetAlertX instead of showing its
   # password page. NetAlertX has no user-header login, but it accepts its API
   # token as one: after the SSO check, Traefik adds "Authorization: Bearer
@@ -49,8 +52,8 @@ scanSubnets:
   - YOUR_LAN_CIDR --interface=YOUR_NODE_INTERFACE
 
 # Plugins NetAlertX loads. The chart writes this list into app.conf at every
-# start, so add plugins here (e.g. ASUSWRT for the router's device list), not
-# under Settings > Core. NTFY pushes new-device alerts and MQTT publishes
+# start, so add plugins here (e.g. one that reads the router's device list),
+# not under Settings > Core. NTFY pushes new-device alerts and MQTT publishes
 # devices to Home Assistant.
 #
 # Device discovery uses NMAPDEV (nmap ARP ping sweep of scanSubnets) and

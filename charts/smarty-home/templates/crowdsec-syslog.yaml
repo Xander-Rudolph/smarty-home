@@ -1,6 +1,6 @@
 {{- if .Values.crowdsec.enabled }}
-# Router syslog into the CrowdSec agent (ASUS: Administration > System >
-# Remote Log Server = the node IP, UDP 514). Only UDP 514 is exposed on the
+# Router syslog into the CrowdSec agent (the router's remote log server
+# setting = the node IP, UDP 514). Only UDP 514 is exposed on the
 # LAN; the agent's own Service stays in-cluster. ServiceLB's hostPort bypasses
 # ufw, so senders are limited here (crowdsecSyslog.sourceRanges), and no
 # NodePort is opened (ServiceLB forwards to the cluster IP).

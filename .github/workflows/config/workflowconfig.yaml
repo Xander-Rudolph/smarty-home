@@ -12,5 +12,15 @@ validate-maintainers: false
 helm-extra-args: --timeout 600s
 # ct lints with the ci/*-values.yaml files only (they leave out the Traefik
 # routes, NFS, NetAlertX and CrowdSec), so also lint the default values.
+# tools/check-chart.py renders the Traefik routes with example LAN devices
+# and checks them (and that invalid device values fail); it runs from the
+# repository root with ct's Python, which has PyYAML.
+# Then render k3s's Traefik settings with CrowdSec's bouncer
+# (k3s.manageTraefik and k3s.crowdsecBouncer, off by default; kind gets none
+# of it): helm template, as helm lint only logs a template's fail()
+# (templates/checks.yaml) and passes. ct runs a command without a shell, so
+# the redirect needs sh -c.
 additional-commands:
   - helm lint {{ .Path }}
+  - python3 tools/check-chart.py {{ .Path }}
+  - sh -c "helm template {{ .Path }} --set k3s.manageTraefik=true --set k3s.crowdsecBouncer.enabled=true > /dev/null"

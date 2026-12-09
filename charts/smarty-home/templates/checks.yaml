@@ -8,3 +8,69 @@ Traefik drops those routes, so both switches must be off together.
 {{- if and .Values.global.sso.enabled (not .Values.sso.enabled) }}
 {{- fail (printf "sso.enabled is false but global.sso.enabled is true: routes with route.sso: true would use the %s middleware, which only the sso app creates. Set global.sso.enabled: false too." .Values.global.sso.middleware) }}
 {{- end }}
+{{- /* Same for the sidebar: routes with route.embed: true use the frame
+       middleware, which only the homepage app creates. */ -}}
+{{- $sidebar := .Values.global.sidebar | default dict }}
+{{- if and $sidebar.enabled (not .Values.homepage.enabled) }}
+{{- fail (printf "global.sidebar.enabled is true but homepage.enabled is false: the sidebar is Homepage, and routes with route.embed: true would use the %s middleware, which only the homepage app creates. Set global.sidebar.enabled: false too." $sidebar.middleware) }}
+{{- end }}
+{{- /* The client networks the LAN-only routes go by: global.lanCIDRs,
+       global.vpn.subnets, the pod and service networks (smarty.checkNetworks
+       in _shared.tpl). */ -}}
+{{- include "smarty.checkNetworks" . }}
+{{- /* CrowdSec's bouncer (k3s.crowdsecBouncer) goes into k3s's Traefik and
+       enforces the LAPI's decisions; the LAPI must know its key. */ -}}
+{{- $cb := (.Values.k3s | default dict).crowdsecBouncer | default dict }}
+{{- if $cb.enabled }}
+{{- if not .Values.k3s.manageTraefik }}
+{{- fail "k3s.crowdsecBouncer.enabled is true but k3s.manageTraefik is false: the bouncer is added to k3s's Traefik through the HelmChartConfig that only k3s.manageTraefik creates. Set k3s.manageTraefik: true (k3s only), or k3s.crowdsecBouncer.enabled: false." }}
+{{- end }}
+{{- if not .Values.crowdsec.enabled }}
+{{- fail "k3s.crowdsecBouncer.enabled is true but crowdsec.enabled is false: the bouncer only enforces the decisions of CrowdSec's LAPI. Set k3s.crowdsecBouncer.enabled: false too." }}
+{{- end }}
+{{- /* crowdsec.lapi.env is a list: one set in other values replaces
+       values.yaml's, and with it the entry that registers the bouncer. */ -}}
+{{- $secret := include "smarty.crowdsecBouncer.secret" . }}
+{{- $envName := include "smarty.crowdsecBouncer.envName" . }}
+{{- $registered := false }}
+{{- range ((.Values.crowdsec.lapi | default dict).env | default list) }}
+{{- $ref := (.valueFrom | default dict).secretKeyRef | default dict }}
+{{- if and (eq (toString .name) $envName) (eq (toString $ref.name) $secret) (eq (toString $ref.key) "key") }}
+{{- $registered = true }}
+{{- end }}
+{{- end }}
+{{- if not $registered }}
+{{- fail (printf "k3s.crowdsecBouncer.enabled is true but crowdsec.lapi.env has no %s entry taking key \"key\" of Secret %s: without it the LAPI doesn't register the bouncer, and nothing is blocked. A crowdsec.lapi.env of your own replaces values.yaml's list: copy its %s entry into it." $envName $secret $envName) }}
+{{- end }}
+{{- $interval := $cb.updateIntervalSeconds }}
+{{- if not (and (or (kindIs "float64" $interval) (kindIs "int" $interval) (kindIs "int64" $interval)) (eq (float64 (int $interval)) (float64 $interval)) (ge (int $interval) 1)) }}
+{{- fail (printf "k3s.crowdsecBouncer.updateIntervalSeconds must be a whole number of seconds, 1 or more (got %#v): the plugin refuses anything else, and Traefik then answers 404 on every HTTPS route." $interval) }}
+{{- end }}
+{{- if empty $cb.clientTrustedIPs }}
+{{- fail "k3s.crowdsecBouncer.clientTrustedIPs is empty: it keeps the LAN from ever being blocked. List the LAN (values.yaml has the private ranges)." }}
+{{- end }}
+{{- range (concat (list .Values.global.podCIDR) $cb.clientTrustedIPs) }}
+{{- if not (include "smarty.isIPOrCIDR" .) }}
+{{- fail (printf "k3s.crowdsecBouncer: %q (global.podCIDR or k3s.crowdsecBouncer.clientTrustedIPs) is not an IP address or CIDR: the plugin would refuse to start, and Traefik would answer 404 on every HTTPS route." (toString .)) }}
+{{- end }}
+{{- end }}
+{{- if not (include "smarty.crowdsecBouncer.pluginVersion" .) }}
+{{- fail "files/crowdsec-bouncer-plugin/src/version.go is missing or names no version: restore the plugin with tools/update-crowdsec-bouncer-plugin.sh." }}
+{{- end }}
+{{- /* The options that keep the LAN and the house reachable (see
+       _crowdsec-bouncer.tpl): Traefik ignores a misspelled option silently,
+       which would turn it off. */ -}}
+{{- $o := include "smarty.crowdsecBouncer.options" . | fromYaml }}
+{{- $want := dict "crowdsecMode" "stream" "updateMaxFailure" "-1" "streamStartupBlock" "false" "metricsUpdateIntervalSeconds" "0" "forwardedHeadersCustomName" "X-Forwarded-For" "forwardedHeadersTrustedIPs" (list .Values.global.podCIDR | toJson) "clientTrustedIPs" ($cb.clientTrustedIPs | toJson) "crowdsecLapiKey" "" }}
+{{- range $k, $v := $want }}
+{{- $got := "" }}
+{{- if hasKey $o $k }}{{ $got = index $o $k }}{{ end }}
+{{- if kindIs "slice" $got }}{{ $got = toJson $got }}{{ end }}
+{{- if ne (toString $got) $v }}
+{{- fail (printf "templates/_crowdsec-bouncer.tpl: plugin option %s should be %s, not %q (Traefik ignores misspelled plugin options)." $k $v (toString $got)) }}
+{{- end }}
+{{- end }}
+{{- if not (index $o "crowdsecLapiKeyFile") }}
+{{- fail "templates/_crowdsec-bouncer.tpl: plugin option crowdsecLapiKeyFile is missing (Traefik ignores misspelled plugin options)." }}
+{{- end }}
+{{- end }}

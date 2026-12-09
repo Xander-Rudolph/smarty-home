@@ -1,0 +1,10 @@
+{
+  "domain": "smarty_sso",
+  "name": "smarty-home single sign-on",
+  "codeowners": [],
+  "dependencies": ["auth", "http"],
+  "documentation": "https://www.home-assistant.io/docs/authentication/providers/",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "1.0.0"
+}
